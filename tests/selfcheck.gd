@@ -21,6 +21,7 @@ func _run() -> void:
 	if only.is_empty() or only[0] == "rules":
 		rules()
 		deep_rules()
+		terrain()
 		feats()
 		masteries()
 		saves()
@@ -73,7 +74,7 @@ func rules() -> void:
 	for i in 40:
 		var run := Run.new()
 		run.recruit(["fighter", "rogue", "wizard", "cleric"])
-		var b := make_battle(i, run.party, 1 + i % 12)
+		var b := make_battle(i, run.party, 1 + i % 12, {}, {"theme": Data.THEMES.keys()[i % 5]})
 		var ar := b.arena
 		var u := run.party[0]
 		for x in b.units:
@@ -101,15 +102,15 @@ func rules() -> void:
 		e.perks.clear()
 		e.res = {}
 		e.boss = false
-		u.position = Vector3(0, 0, 9)
-		e.position = Vector3(0, 0, 8)
+		u.position = Vector3(0, 0, Arena.HOME)
+		e.position = Vector3(0, 0, Arena.HOME - 1)
 		var s := Data.resolve(u, Data.attack(u))
 		var o := b.odds(u, s, e, u.position)
 		ok(is_equal_approx(o.p, (21 - (e.ac - u.hit)) / 20.0), "命中率公式")
 		e.status["prone"] = 1
 		ok(b.odds(u, s, e, u.position).p > o.p, "倒地目標比較好打")
 		u.status["disengage"] = 1
-		var away := PackedVector3Array([Vector3(0, 0, 9), Vector3(0, 0, 11)])
+		var away := PackedVector3Array([Vector3(0, 0, Arena.HOME), Vector3(0, 0, Arena.HOME + 2)])
 		e.status.clear()
 		e.reaction = true
 		e.atk = [1, 6, 1.8]
@@ -130,6 +131,44 @@ func rules() -> void:
 	r.buy_weapon(r.party[0])
 	ok(r.gold == 10 and r.party[0].weapon_lv == 0, "錢不夠不能買")
 	r.dispose()
+
+
+## 五種場地的地形：地面效果有出現、不蓋到出生區，AI 會繞開
+func terrain() -> void:
+	var seen := {}
+	var detours := 0
+	for i in 60:
+		var id: String = Data.THEMES.keys()[i % 5]
+		var run := Run.new()
+		run.recruit(["fighter", "rogue", "wizard", "cleric"])
+		var b := make_battle(i, run.party, 2, {}, {"theme": id})
+		var ar := b.arena
+		var from := ar.cell(Vector3(0, 0, Arena.HOME))
+		for x in b.units:
+			ok(b.surfaces_at(x.position).is_empty() or x.team == 2, "出生時不會站在地面效果上：" + id)
+		for sf in b.surfaces:
+			ok(sf.id == Data.THEMES[id].ground.id, "地面效果符合場地：" + id)
+			ok(not ar.grid.get_id_path(from, ar.cell(ar.nearest_free(sf.pos, []))).is_empty(), "地面效果的位置走得到")
+		for k in ["halls"] if id == "crypt" else ["pillars", "walls"]:
+			seen[id + k] = seen.get(id + k, 0) + ar.blocks.filter(func(o): return o.kind == k).size()
+		seen[id] = seen.get(id, 0) + b.surfaces.size() + (ar.platforms.size() if id == "night" else 0)
+		if b.surfaces.size() > 0:
+			var goal := Vector3(0, 0, -Arena.HOME)
+			var u := run.party[0]
+			var safe := b.hazards(u, b.route(u, goal, b.units[4])).size()
+			ok(safe <= b.hazards(u, ar.path(u.position, goal, b.others(u, b.units[4]))).size(), "繞路不會更危險")
+			detours += int(safe == 0)
+			ok(ar.risky.keys().all(func(c): return ar.grid.get_point_weight_scale(c) == 1.0), "繞路的權重會還原")
+		for x in run.party:
+			b.remove_child(x)
+		b.free()
+		run.dispose()
+	for id in Data.THEMES:
+		if id != "crypt":
+			ok(seen[id] >= 12, "場地特色有出現：%s %d" % [id, seen[id]])
+	ok(seen.crypthalls >= 48, "墓窖有足夠的高牆：%d" % seen.crypthalls)
+	ok(detours >= 30, "大多數路線能完全避開危險：%d / 36" % detours)
+	print("地形 ", seen, " 避開 ", detours)
 
 
 ## 地面效果、火藥桶、召喚、首領狂暴等互動

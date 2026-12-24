@@ -10,6 +10,8 @@ signal banner(text: String, color: Color)
 
 const LEDGE := 1.0 # 高度差超過這個值才算高地或摔落
 const BOOM_R := 3.0
+const LASTS := 999 # 整場都在的地面效果
+const SWAMP := 5 # 毒沼賽維持幾片毒霧
 
 var arena: Arena
 var rng := RandomNumberGenerator.new()
@@ -63,7 +65,7 @@ func setup(party: Array[Unit], at_round: int, stock: Dictionary, contract := {},
 		add_child(marks)
 		_make_camera()
 	for i in party.size():
-		_place(party[i], Vector3(-3.6 + i * 2.4, 0, 9.0 + (i % 2) * 0.8))
+		_place(party[i], Vector3(-3.6 + i * 2.4, 0, Arena.HOME + (i % 2) * 0.8))
 	var foes: Array = contract.get("foes", Data.wave(round_no, rng, mod))
 	for i in foes.size():
 		var e := Unit.make(foes[i], Data.ENEMIES[foes[i]], 1)
@@ -74,7 +76,7 @@ func setup(party: Array[Unit], at_round: int, stock: Dictionary, contract := {},
 		elif mod == "horde":
 			e.max_hp = maxi(1, roundi(e.max_hp * 0.75))
 		e.refill()
-		_place(e, Vector3(-4.0 + (i % 5) * 2.0, 0, -9.0 - (i / 5) * 1.6))
+		_place(e, Vector3(-4.0 + (i % 5) * 2.0, 0, -Arena.HOME - (i / 5) * 1.6))
 	_make_elites(contract.get("elites", 0))
 	var seen := {}
 	for u in units: # 同名敵人加編號
@@ -99,16 +101,61 @@ func _make_elites(count: int) -> void:
 
 
 func _dress_field() -> void:
-	for i in (5 if mod == "powder" else rng.randi_range(1, 2)):
+	_theme_ground()
+	for i in (8 if mod == "powder" else rng.randi_range(2, 3)):
 		var u := Unit.make("barrel", Data.ENEMIES.barrel, 2)
-		_place(u, arena.random_spot(rng, others(u)))
-	for i in {"powder": 2, "winter": 4, "swamp": 3}.get(mod, 0):
+		var taken := others(u)
+		for sf in surfaces:
+			taken.append(sf.pos)
+		_place(u, arena.random_spot(rng, taken))
+	for i in {"powder": 3, "winter": 4, "swamp": SWAMP}.get(mod, 0):
 		_field_surface()
 
 
 func _field_surface() -> void:
 	var id: String = {"powder": "oil", "winter": "ice", "swamp": "poison"}[mod]
-	add_surface(id, arena.random_spot(rng, []), rng.randf_range(2.0, 3.0), 99, 2)
+	var r := rng.randf_range(2.0, 3.0)
+	var at := _bare_spot(r)
+	if at.is_finite():
+		add_surface(id, at, r, LASTS, 2)
+
+
+## 場地自帶的地面效果：從一點往隨機方向連成一串
+func _theme_ground() -> void:
+	var g: Dictionary = arena.theme.get("ground", {})
+	if g.is_empty():
+		return
+	for i in rng.randi_range(g.n[0], g.n[1]):
+		var r := rng.randf_range(g.r[0], g.r[1])
+		var at := _bare_spot(r)
+		if not at.is_finite() or arena.height(at) > 0:
+			continue
+		var dir := Vector3.RIGHT.rotated(Vector3.UP, rng.randf() * TAU)
+		add_surface(g.id, at, r, LASTS, 2)
+		for k in g.len - 1:
+			for turn in [rng.randf_range(-0.5, 0.5), 0.9, -0.9, 1.5, -1.5]: # 前面有東西就轉彎
+				var way := dir.rotated(Vector3.UP, turn)
+				var next := at + way * r * 1.95 # 幾乎不重疊，免得踩一步算兩次
+				if absf(next.z) > 8.5 or absf(next.x) > 13.0 or arena.height(next) > 0 or _touches(next, r - 0.2) \
+						or arena.grid.is_point_solid(arena.cell(next)):
+					continue
+				at = next
+				dir = way
+				add_surface(g.id, at, r, LASTS, 2)
+				break
+
+
+func _touches(at: Vector3, r: float) -> bool:
+	return surfaces.any(func(sf): return Arena.flat(sf.pos, at) < sf.r + r)
+
+
+## 還沒有地面效果的空地；找不到就回傳 INF
+func _bare_spot(r: float) -> Vector3:
+	for i in 20:
+		var p := arena.random_spot(rng, [])
+		if not _touches(p, r):
+			return p
+	return Vector3.INF
 
 
 func _place(u: Unit, p: Vector3) -> void:
@@ -211,7 +258,7 @@ func _turn(u: Unit) -> void:
 	if not foes_of(u).is_empty(): # 對準自己與最近對手之間
 		var near: Unit = foes_of(u).reduce(func(a, b): return a if a.position.distance_to(u.position) < b.position.distance_to(u.position) else b)
 		cam_at = u.position + ((near.position - u.position) * 0.45).limit_length(6.0)
-	cam_at = cam_at.limit_length(4.0) # 站在場邊時別拍到大片觀眾席
+	cam_at = cam_at.limit_length(8.0) # 站在場邊時別拍到大片觀眾席
 	var ahead := Vector3.FORWARD.rotated(Vector3.UP, cam_yaw)
 	var deep := (u.position - cam_at).dot(ahead)
 	cam_at += ahead * (deep - clampf(deep, -4.4, 3.0)) # 行動者別被上方血條或底部面板擋住
@@ -388,6 +435,31 @@ func landing(u: Unit, t: Unit, from: Vector3) -> Vector3:
 	return Vector3.INF
 
 
+## 走過去的路。會繞開有害地面；玩家繞路就走不到時改走直線，畫面會警告
+func route(u: Unit, to: Vector3, also: Unit = null) -> PackedVector3Array:
+	var blockers := others(u, also)
+	if arena.risky.is_empty() or u.perk("flying"):
+		return arena.path(u.position, to, blockers)
+	var safe := arena.path(u.position, to, blockers, true)
+	if u.team == 0 and not auto and Arena.length(safe) > u.move:
+		return arena.path(u.position, to, blockers)
+	return safe
+
+
+func _mark_risky() -> void:
+	arena.risky.clear()
+	for sf in surfaces:
+		if sf.id in ["holy", "oil"]:
+			continue
+		var c := arena.cell(sf.pos)
+		var n := ceili(sf.r / Arena.CELL)
+		for y in range(maxi(0, c.y - n), mini(Arena.N, c.y + n + 1)):
+			for x in range(maxi(0, c.x - n), mini(Arena.N, c.x + n + 1)):
+				var p := arena.grounded(arena.center(Vector2i(x, y)))
+				if Arena.flat(p, sf.pos) <= sf.r + 0.2 and absf(p.y - sf.pos.y) < LEDGE:
+					arena.risky[Vector2i(x, y)] = true
+
+
 ## 沿路走到第一個能出手的位置。回傳路徑；走不到就回傳空的。
 func approach(u: Unit, s: Dictionary, t: Unit, p: Vector3, known := {}) -> PackedVector3Array:
 	if s.tgt == "self" or check(u, s, t, p, u.position) == "":
@@ -395,7 +467,7 @@ func approach(u: Unit, s: Dictionary, t: Unit, p: Vector3, known := {}) -> Packe
 	if u.move <= 0 or (s.has("tp") and s.n == 0) or (t and s.tgt != "ground" and check(u, s, t, p, t.position) in ["目標不符", "目標已倒下", "看不見目標", "只能扶起倒下的隊友", "生命已滿", "召喚物無法復活"]):
 		return PackedVector3Array()
 	if not known.has(t): # AI 對同一目標比較多個技能時共用路徑
-		known[t] = Arena.cut(arena.path(u.position, t.position if t else p, others(u, t)), u.move)
+		known[t] = Arena.cut(route(u, t.position if t else p, t), u.move)
 	var full: PackedVector3Array = known[t]
 	for i in range(1, full.size()):
 		if check(u, s, t, p, full[i]) == "":
@@ -607,6 +679,7 @@ func add_surface(id: String, at: Vector3, r: float, turns: int, team: int) -> vo
 			return
 	var new := {"id": id, "pos": at, "r": r, "turns": turns, "team": team, "node": null}
 	surfaces.append(new)
+	_mark_risky()
 	if fx:
 		new.node = fx.surface(new)
 	if id == "fire":
@@ -636,6 +709,7 @@ func ignite(at: Vector3, r: float) -> void:
 
 func _drop_surface(sf: Dictionary) -> void:
 	surfaces.erase(sf)
+	_mark_risky()
 	if sf.node:
 		fx.fade_surface(sf.node)
 
@@ -645,7 +719,7 @@ func _age_surfaces() -> void:
 		sf.turns -= 1
 		if sf.turns <= 0:
 			_drop_surface(sf)
-	if mod == "swamp" and turn_no % 2 == 0 and surfaces.filter(func(sf): return sf.id == "poison").size() < 3:
+	if mod == "swamp" and turn_no % 2 == 0 and surfaces.filter(func(sf): return sf.id == "poison").size() < SWAMP:
 		_field_surface()
 
 
@@ -662,7 +736,7 @@ func _enter(u: Unit, sf: Dictionary, staying: bool) -> void:
 			afflict(u, "burn", 1, null)
 		"poison":
 			afflict(u, "poison", 2, null)
-		"oil":
+		"oil", "mire":
 			afflict(u, "slow", 1, null)
 			if not staying:
 				u.move *= 0.5
@@ -1254,7 +1328,7 @@ func _aim_at(t: Unit, p: Vector3) -> Dictionary:
 	if s.is_empty():
 		if t == u:
 			return {"t": t}
-		var full := arena.path(u.position, p, others(u))
+		var full := route(u, p)
 		var path := Arena.cut(full, u.move)
 		return {"t": t, "full": full, "path": path, "ok": path.size() > 1, "threat": provokers(u, path), "hazard": hazards(u, path),
 			"text": "%.1f / %.1f 公尺" % [Arena.length(path), u.move]}
@@ -1301,7 +1375,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.pressed:
 		match e.button_index:
 			MOUSE_BUTTON_WHEEL_UP: cam_dist = maxf(9, cam_dist - 1.5)
-			MOUSE_BUTTON_WHEEL_DOWN: cam_dist = minf(32, cam_dist + 1.5)
+			MOUSE_BUTTON_WHEEL_DOWN: cam_dist = minf(36, cam_dist + 1.5)
 			MOUSE_BUTTON_RIGHT: _cancel()
 			MOUSE_BUTTON_LEFT:
 				if not busy and aim.get("ok", false):
@@ -1349,7 +1423,7 @@ func _camera(dt: float) -> void:
 		int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)), 0,
 		int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W)))
 	cam_yaw += (int(Input.is_physical_key_pressed(KEY_E)) - int(Input.is_physical_key_pressed(KEY_Q))) * dt * 1.8
-	cam_at = (cam_at + v.rotated(Vector3.UP, cam_yaw) * dt * 14).limit_length(15)
+	cam_at = (cam_at + v.rotated(Vector3.UP, cam_yaw) * dt * 14).limit_length(Arena.HALF + 2)
 	_focus = _focus.lerp(cam_at, minf(1, dt * 5))
 	cam.position = _focus + Vector3(0, 0.74, 0.68).rotated(Vector3.UP, cam_yaw) * cam_dist
 	cam.look_at(_focus)

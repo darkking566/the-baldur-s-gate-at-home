@@ -3,10 +3,11 @@ extends Node3D
 ## 隨機競技場：地形高度、尋路、視線與掩體都用同一份格子資料算，畫面只是照著擺。
 ## 格子只供內部計算（半公尺一格），單位實際上是自由移動。
 
-const HALF := 13.0
+const HALF := 17.0
 const CELL := 0.5
-const N := 52
-const RADIUS := 12.3
+const N := 68 # HALF * 2 / CELL
+const RADIUS := HALF - 0.7
+const HOME := 11.5 # 雙方出生線離場中央多遠
 const PLATFORM_H := 1.6
 const PAD := 0.4 # 單位半徑
 const APART := 0.8 # 兩個單位中心的最小距離
@@ -19,6 +20,7 @@ var _crowd_mat := ShaderMaterial.new()
 var _tints := {} # 顏色 -> 物件材質
 var ramps: Array = [] # {rect, dir}：dir 是從高台往外的方向
 var blocks: Array = [] # {rect, h}
+var risky := {} # 有害地面蓋到的格子，由 Battle 更新；繞路用
 
 
 var theme: Dictionary = Data.THEMES.sand
@@ -38,32 +40,50 @@ func _layout(rng: RandomNumberGenerator) -> void:
 	platforms.clear()
 	ramps.clear()
 	blocks.clear()
-	var taken: Array[Rect2] = [Rect2(-6, 7.5, 12, 6), Rect2(-6, -13.5, 12, 6)] # 雙方出生區
-	for i in rng.randi_range(1, 2):
+	var taken: Array[Rect2] = [Rect2(-6, HOME - 1.5, 12, 7), Rect2(-6, -HOME - 5.5, 12, 7)] # 雙方出生區
+	var land: Dictionary = theme.land
+	if land.has("hill"): # 場中央的大高台，兩側都有坡道
+		var size: Vector2 = land.hill
+		_raise(Rect2(Vector2(rng.randf_range(-2, 2), rng.randf_range(-1, 1)).snapped(Vector2.ONE * CELL) - size / 2, size),
+			[[Vector2.LEFT, Vector2.RIGHT], [Vector2.UP, Vector2.DOWN]][rng.randi() % 2], taken)
+	for i in rng.randi_range(land.platforms[0], land.platforms[1]):
 		for attempt in 30:
 			var size := Vector2(rng.randi_range(4, 6), rng.randi_range(4, 6))
-			var r := Rect2(Vector2(rng.randf_range(-9, 9 - size.x), rng.randf_range(-6, 6 - size.y)).snapped(Vector2.ONE * CELL), size)
-			var dir: Vector2 = [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN][rng.randi() % 4]
-			var c := r.get_center() + dir * (absf(dir.dot(size)) / 2.0 + 1.5)
-			var rs := Vector2(3, 2.5) if dir.x != 0 else Vector2(2.5, 3)
-			var ramp := Rect2(c - rs / 2, rs)
-			var whole := r.merge(ramp).grow(1.2)
-			if taken.any(func(t): return t.intersects(whole)) or c.length() > 9.0:
-				continue
-			taken.append(whole)
-			platforms.append(r)
-			ramps.append({"rect": ramp, "dir": dir})
-			break
-	for i in 9:
-		for attempt in 20:
-			var pillar := i < 4
-			var size := Vector2(1.2, 1.2) if pillar else ([Vector2(3, 0.6), Vector2(0.6, 3)][rng.randi() % 2] as Vector2)
-			var r := Rect2(Vector2(rng.randf_range(-10, 8), rng.randf_range(-7, 6)), size)
-			if taken.any(func(t): return t.intersects(r.grow(1.0))) or r.get_center().length() > 10.5:
-				continue
-			taken.append(r)
-			blocks.append({"rect": r, "h": 3.4 if pillar else 1.1})
-			break
+			var r := Rect2(Vector2(rng.randf_range(-12.5, 12.5 - size.x), rng.randf_range(-8, 8 - size.y)).snapped(Vector2.ONE * CELL), size)
+			if _raise(r, [[Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN][rng.randi() % 4]], taken):
+				break
+	for kind in ["halls", "pillars", "walls"]: # 先放大的
+		for i in land.get(kind, 0):
+			for attempt in 20:
+				var size: Vector2 = {"halls": Vector2(4.5, 0.8), "pillars": Vector2(1.2, 1.2), "walls": Vector2(3, 0.6)}[kind]
+				if rng.randi() % 2:
+					size = Vector2(size.y, size.x)
+				var r := Rect2(Vector2(rng.randf_range(-13, 13 - size.x), rng.randf_range(-9, 9 - size.y)), size)
+				if taken.any(func(t): return t.intersects(r.grow(1.4))) or r.get_center().length() > RADIUS - 2.5: # 縫隙要走得過去
+					continue
+				taken.append(r)
+				blocks.append({"rect": r, "h": {"halls": 2.6, "pillars": 3.4, "walls": 1.1}[kind], "kind": kind})
+				break
+
+
+## 放一座高台和它的坡道；位置不夠就不放
+func _raise(r: Rect2, dirs: Array, taken: Array[Rect2]) -> bool:
+	var whole := r
+	var mine := []
+	for dir: Vector2 in dirs:
+		var c := r.get_center() + dir * (absf(dir.dot(r.size)) / 2.0 + 1.5)
+		var rs := Vector2(3, 2.5) if dir.x != 0 else Vector2(2.5, 3)
+		if c.length() > RADIUS - 3.3:
+			return false
+		mine.append({"rect": Rect2(c - rs / 2, rs), "dir": dir})
+		whole = whole.merge(mine[-1].rect)
+	whole = whole.grow(1.2)
+	if taken.any(func(t): return t.intersects(whole)):
+		return false
+	taken.append(whole)
+	platforms.append(r)
+	ramps.append_array(mine)
+	return true
 
 
 func _bake() -> void:
@@ -113,11 +133,11 @@ func _lane(rp: Dictionary) -> Rect2:
 func _connected() -> bool:
 	var goals: Array[Vector3] = []
 	for x in range(-5, 6, 2):
-		goals.append(Vector3(x, 0, -9))
-		goals.append(Vector3(x, 0, 9))
+		goals.append(Vector3(x, 0, -HOME))
+		goals.append(Vector3(x, 0, HOME))
 	for q in platforms:
 		goals.append(Vector3(q.get_center().x, 0, q.get_center().y))
-	var from := cell(Vector3(0, 0, 9))
+	var from := cell(Vector3(0, 0, HOME))
 	return goals.all(func(g): return not grid.is_point_solid(cell(g)) and not grid.get_id_path(from, cell(g)).is_empty())
 
 
@@ -169,9 +189,12 @@ func sight(a: Vector3, b: Vector3) -> Dictionary:
 	return {"los": true, "cover": cover}
 
 
-## 路徑避開 others；到不了就走到最接近的地方。
-func path(from: Vector3, to: Vector3, others: Array[Vector3]) -> PackedVector3Array:
+## 路徑避開 others；到不了就走到最接近的地方。wary：盡量繞開有害地面
+func path(from: Vector3, to: Vector3, others: Array[Vector3], wary := false) -> PackedVector3Array:
 	var added := _block(others)
+	if wary:
+		for c in risky:
+			grid.set_point_weight_scale(c, 4.0)
 	var ids := grid.get_id_path(cell(from), cell(to), true)
 	var out := PackedVector3Array([from])
 	if ids.size() > 1:
@@ -185,6 +208,9 @@ func path(from: Vector3, to: Vector3, others: Array[Vector3]) -> PackedVector3Ar
 			if i + 1 == pts.size() or not _clear(pts[anchor], pts[i + 1]):
 				_append_line(out, pts[anchor], pts[i])
 				anchor = i
+	if wary:
+		for c in risky:
+			grid.set_point_weight_scale(c, 1.0)
 	for c in added:
 		grid.set_point_solid(c, false)
 	return out
@@ -201,7 +227,7 @@ func _clear(a: Vector3, b: Vector3) -> bool:
 	var steps := maxi(1, ceili(flat(a, b) / 0.15))
 	for i in range(1, steps + 1):
 		var c := cell(a.lerp(b, float(i) / steps))
-		if c != start and grid.is_point_solid(c):
+		if c != start and (grid.is_point_solid(c) or grid.get_point_weight_scale(c) > 1.0):
 			return false
 	return true
 
@@ -294,7 +320,7 @@ func reach_image(from: Vector3, limit: float, others: Array[Vector3]) -> Image:
 ## 場中央一帶可站人的隨機位置，避開兩邊出生區
 func random_spot(rng: RandomNumberGenerator, taken: Array[Vector3]) -> Vector3:
 	for i in 60:
-		var p := grounded(Vector3(rng.randf_range(-9, 9), 0, rng.randf_range(-6, 6)))
+		var p := grounded(Vector3(rng.randf_range(-12.5, 12.5), 0, rng.randf_range(-8, 8)))
 		if not grid.is_point_solid(cell(p)) and not ramps.any(func(rp): return rp.rect.grow(1.2).has_point(Vector2(p.x, p.z))) \
 				and not taken.any(func(o): return flat(o, p) < 2.0):
 			return p
@@ -387,7 +413,7 @@ static func _shaders() -> void:
 	_ground.code = """
 shader_type spatial;
 uniform vec3 base : source_color;
-uniform float half_size = 13.0;
+uniform float half_size = """ + str(HALF) + """;
 uniform int style = 0;
 varying vec3 w;
 """ + NOISE_CODE + """
@@ -415,7 +441,7 @@ void fragment() {
 		relief = gap * 0.02 * worn;
 		rough = mix(0.95, 0.62, worn * gap);
 		if (style == 4) {
-			c = mix(c, vec3(0.10, 0.17, 0.07) * (0.6 + fine), smoothstep(0.5, 0.75, n * 0.7 + (1.0 - gap) * 0.35 + smoothstep(8.0, 13.0, r) * 0.25) * 0.7);
+			c = mix(c, vec3(0.10, 0.17, 0.07) * (0.6 + fine), smoothstep(0.5, 0.75, n * 0.7 + (1.0 - gap) * 0.35 + smoothstep(half_size - 5.0, half_size, r) * 0.25) * 0.7);
 			glow = vec3(0.10, 0.75, 0.42) * clamp(inlay, 0.0, 1.0) * 0.35 * (0.75 + 0.25 * sin(TIME * 0.9 + w.x));
 		}
 	} else if (style == 2) { // 焦岩：裂縫只在外圈透出火光，免得被當成會燙傷的地面
@@ -423,9 +449,9 @@ void fragment() {
 		float crack = smoothstep(0.93, 0.99, ridge + (fine - 0.5) * 0.05);
 		c = mix(c, vec3(0.03, 0.02, 0.02), crack * 0.8);
 		relief = -crack * 0.05;
-		glow = vec3(1.0, 0.24, 0.04) * crack * smoothstep(11.6, 12.5, r) * (1.5 + 0.6 * sin(TIME * 1.3 + n * 20.0));
+		glow = vec3(1.0, 0.24, 0.04) * crack * smoothstep(half_size - 1.4, half_size - 0.5, r) * (1.5 + 0.6 * sin(TIME * 1.3 + n * 20.0));
 	} else if (style == 3) { // 雪地：吹薄的地方露出凍土
-		float drift = smoothstep(0.30, 0.56, n + smoothstep(8.5, 13.0, r) * 0.35 + (fine - 0.5) * 0.16);
+		float drift = smoothstep(0.30, 0.56, n + smoothstep(half_size - 4.5, half_size, r) * 0.35 + (fine - 0.5) * 0.16);
 		c = mix(c * 0.72, vec3(0.42, 0.50, 0.61) * mix(0.9, 1.06, fine), drift * 0.85);
 		relief = drift * 0.05;
 		rough = mix(0.45, 0.9, drift);
@@ -463,7 +489,7 @@ void fragment() {
 	c = cover(c, wn.y, n);
 	ALBEDO = c;
 	ROUGHNESS = 0.9;
-	if (style == 2) EMISSION = vec3(1.0, 0.25, 0.05) * smoothstep(0.45, 0.0, w.y) * step(12.6, length(w.xz)) * n * 0.5; // 牆腳映著岩漿的光
+	if (style == 2) EMISSION = vec3(1.0, 0.25, 0.05) * smoothstep(0.45, 0.0, w.y) * step(""" + str(HALF - 0.4) + """, length(w.xz)) * n * 0.5; // 牆腳映著岩漿的光
 	NORMAL = bump(NORMAL, VERTEX, gap * 0.022 + fine * 0.014 + tone * 0.004);
 }
 """
@@ -552,7 +578,11 @@ func _visuals() -> void:
 	for b in blocks:
 		var c: Vector2 = b.rect.get_center()
 		var tall: bool = b.h > 2
-		_box(Vector3(b.rect.size.x, b.h, b.rect.size.y), stone, Vector3(c.x, b.h / 2, c.y)).hide() # 只留碰撞給滑鼠點
+		var box := _box(Vector3(b.rect.size.x, b.h, b.rect.size.y), stone, Vector3(c.x, b.h / 2, c.y))
+		if b.kind == "halls":
+			_deco(_boxmesh(Vector3(b.rect.size.x + 0.2, 0.22, b.rect.size.y + 0.2)), dark, Vector3(c.x, b.h, c.y))
+			continue
+		box.hide() # 只留碰撞給滑鼠點
 		var turn := randi() % 4 * PI / 2 if tall else (0.0 if b.rect.size.x > b.rect.size.y else PI / 2)
 		_prop(("pillar%d" if tall else "wall%d") % randi_range(1, 2), Vector3(c.x, 0, c.y), turn, theme.stone)
 	_litter()
@@ -640,11 +670,11 @@ func _litter() -> void:
 		var a := rng.randf() * TAU
 		if absf(sin(a)) < 0.96:
 			var big := i < 14
-			_prop("rock%d" % rng.randi_range(1, 3), Vector3(cos(a), 0, sin(a)) * (rng.randf_range(12.5, 12.8) if big else rng.randf_range(3, 12)), rng.randf() * TAU, theme.stone, rng.randf_range(0.4, 0.85) if big else rng.randf_range(0.08, 0.2))
+			_prop("rock%d" % rng.randi_range(1, 3), Vector3(cos(a), 0, sin(a)) * (rng.randf_range(HALF - 0.5, HALF - 0.2) if big else rng.randf_range(3, HALF - 1)), rng.randf() * TAU, theme.stone, rng.randf_range(0.4, 0.85) if big else rng.randf_range(0.08, 0.2))
 	for id in ["relic1", "relic1", "relic2", "relic2", "relic3", "relic3", "skull", "skull", "skull"]:
 		var a := rng.randf() * TAU
 		if absf(sin(a)) < 0.96:
-			_prop(id, Vector3(cos(a), 0, sin(a)) * rng.randf_range(12.4, 12.7), rng.randf() * TAU)
+			_prop(id, Vector3(cos(a), 0, sin(a)) * rng.randf_range(HALF - 0.6, HALF - 0.3), rng.randf() * TAU)
 
 
 ## 各場地自己的景物：場邊一圈小的，看台後面一圈高的。都在走不到的地方
@@ -664,11 +694,11 @@ func _dressing() -> void:
 			continue
 		var id: String = set_[0][i % set_[0].size()]
 		var size := rng.randf_range(0.75, 1.0) * (0.55 if sin(a) > 0.35 else 1.0) # 靠鏡頭那側放小的，不擋人
-		_prop(id, Vector3(cos(a), 0, sin(a)) * 12.75, -a - PI / 2, theme.stone if id.begins_with("tomb") or id == "lamp" else Color(0.6, 0.6, 0.6), size)
+		_prop(id, Vector3(cos(a), 0, sin(a)) * (HALF - 0.25), -a - PI / 2, theme.stone if id.begins_with("tomb") or id == "lamp" else Color(0.6, 0.6, 0.6), size)
 	for i in 22:
 		var a := TAU * i / 22 + rng.randf_range(-0.1, 0.1)
 		if sin(a) < 0.55: # 鏡頭後面看不到，不放
-			_prop(set_[1][i % set_[1].size()], Vector3(cos(a), 0, sin(a)) * rng.randf_range(22.0, 25.0) + Vector3.UP * 2.5, rng.randf() * TAU, set_[2], set_[3] * rng.randf_range(0.8, 1.25))
+			_prop(set_[1][i % set_[1].size()], Vector3(cos(a), 0, sin(a)) * rng.randf_range(HALF + 9, HALF + 12) + Vector3.UP * 2.5, rng.randf() * TAU, set_[2], set_[3] * rng.randf_range(0.8, 1.25))
 	if theme.get("style", 0) == 1:
 		var moon := QuadMesh.new()
 		moon.size = Vector2(22, 22)
@@ -710,7 +740,7 @@ func _torches(dark: Material) -> void:
 		var l := OmniLight3D.new()
 		l.light_color = theme.get("torch", Color("ffb27a"))
 		l.light_energy = 1.7
-		l.omni_range = 7.5
+		l.omni_range = 9.0
 		l.position = at * 0.96 + Vector3.UP * 2.8
 		l.shadow_enabled = Settings.quality > 0 and i % 2 == 0
 		l.shadow_blur = 2.0
@@ -820,7 +850,7 @@ func cheer(amount: float) -> void:
 func hide_near_gate(eye: Vector3) -> void:
 	for g in gates:
 		for n in g.parts:
-			n.visible = eye.z * g.side < 9.0
+			n.visible = eye.z * g.side < HALF - 4.0
 
 
 func _sky() -> void:
@@ -866,8 +896,8 @@ func _sky() -> void:
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = theme.fog.darkened(0.35)
-	env.fog_depth_begin = 26.0
-	env.fog_depth_end = 62.0
+	env.fog_depth_begin = 30.0
+	env.fog_depth_end = 68.0
 	env.fog_density = 0.9
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
@@ -882,10 +912,10 @@ func _sky() -> void:
 	we.environment = env
 	add_child(we)
 	var snow: bool = theme.mote == Color.WHITE
-	var motes := Fx.particles(theme.mote, {"n": 260 if snow else 110, "life": 7.0, "speed": 0.6, "gravity": -0.25 if snow else 0.05, "size": 0.09, "loop": true, "box": Vector3(14, 4, 14), "damp": 0.0, "hot": 1.2 if snow else 1.8})
+	var motes := Fx.particles(theme.mote, {"n": 260 if snow else 110, "life": 7.0, "speed": 0.6, "gravity": -0.25 if snow else 0.05, "size": 0.09, "loop": true, "box": Vector3(HALF + 1, 4, HALF + 1), "damp": 0.0, "hot": 1.2 if snow else 1.8})
 	motes.position.y = 4.5
 	motes.preprocess = 6.0
-	motes.visibility_aabb = AABB(Vector3(-16, -8, -16), Vector3(32, 16, 32))
+	motes.visibility_aabb = AABB(Vector3(-HALF - 3, -8, -HALF - 3), Vector3(HALF * 2 + 6, 16, HALF * 2 + 6))
 	add_child(motes)
 
 

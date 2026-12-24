@@ -45,6 +45,7 @@ const SURFACES := {
 	"oil": {"name": "油漬", "color": Color("4a3a22"), "desc": "緩速。碰到火會燒起來。"},
 	"poison": {"name": "毒霧", "color": Color("7fc832"), "desc": "踏入或在裡面開始回合會中毒。碰到火會爆燃。"},
 	"ice": {"name": "冰面", "color": Color("9fe0ff"), "desc": "踏入可能滑倒，並且緩速。"},
+	"mire": {"name": "流沙", "color": Color("8a6a3c"), "desc": "緩速，而且剩下的移動力減半。"},
 	"holy": {"name": "聖域", "color": Color("ffe27a"), "desc": "施放方在裡面開始回合會恢復生命。"},
 }
 
@@ -352,12 +353,24 @@ const MODS := {
 	"boss": {"name": "首領戰", "icon": "horns", "desc": "首領半血後會狂暴，每回合多一個動作。", "gold": 1.6},
 }
 
+## land 地形：hill 中央大高台、platforms 小高台數量範圍、halls 高牆、pillars 石柱、walls 矮牆
+## ground 整場都在的地面：n 處數範圍、r 半徑範圍、len 每處連成幾段；rule 是給玩家看的說明
 const THEMES := {
-	"sand": {"name": "烈日沙場", "style": 0, "flags": ["8a1f1b", "a87e2a"], "floor": Color("b09468"), "stone": Color("8b7d69"), "dark": Color("5e5042"), "sky": Color("2a2433"), "sun": Color("ffe9cc"), "energy": 1.0, "ambient": Color("8a93bd"), "fog": Color("6b5540"), "mote": Color("ffd9a0")},
-	"night": {"name": "月下鬥場", "style": 1, "flags": ["2a3f86", "8d93a8"], "floor": Color("74747f"), "stone": Color("6f7389"), "dark": Color("40435a"), "sky": Color("0c1020"), "sun": Color("ccd6ee"), "energy": 0.85, "ambient": Color("6c7288"), "fog": Color("26335c"), "mote": Color("a9c4ff")},
-	"ember": {"name": "熔岩深坑", "style": 2, "flags": ["2a1a1c", "b8481a"], "floor": Color("5a4a46"), "stone": Color("6a5c5a"), "dark": Color("332a2c"), "sky": Color("1a0b0a"), "sun": Color("ffd2b4"), "energy": 1.25, "ambient": Color("80686c"), "fog": Color("70230f"), "mote": Color("ff7a2a")},
-	"snow": {"name": "霜雪擂台", "style": 3, "flags": ["2f6a94", "c4d2de"], "floor": Color("a9b9c9"), "stone": Color("8fa3b5"), "dark": Color("5a6b7d"), "sky": Color("1c2836"), "sun": Color("e6edfb"), "energy": 0.7, "ambient": Color("8c9fbc"), "fog": Color("7f9ab5"), "mote": Color("ffffff")},
-	"crypt": {"name": "翠光墓窖", "style": 4, "flags": ["1f5a3e", "4a2c66"], "floor": Color("6a7468"), "stone": Color("67736a"), "dark": Color("39443f"), "sky": Color("07110e"), "sun": Color("e2f0e6"), "energy": 0.95, "ambient": Color("6a7d78"), "fog": Color("1c4a3a"), "mote": Color("7dffc0"), "torch": Color("4dffa0")},
+	"sand": {"name": "烈日沙場", "style": 0, "rule": "流沙會拖慢腳步",
+		"land": {"platforms": [2, 3], "pillars": 4, "walls": 7}, "ground": {"id": "mire", "n": [2, 4], "r": [2.0, 2.8], "len": 1},
+		"flags": ["8a1f1b", "a87e2a"], "floor": Color("b09468"), "stone": Color("8b7d69"), "dark": Color("5e5042"), "sky": Color("2a2433"), "sun": Color("ffe9cc"), "energy": 1.0, "ambient": Color("8a93bd"), "fog": Color("6b5540"), "mote": Color("ffd9a0")},
+	"night": {"name": "月下鬥場", "style": 1, "rule": "搶下中央的大高台",
+		"land": {"hill": Vector2(7, 6), "platforms": [0, 2], "pillars": 6, "walls": 6},
+		"flags": ["2a3f86", "8d93a8"], "floor": Color("74747f"), "stone": Color("6f7389"), "dark": Color("40435a"), "sky": Color("0c1020"), "sun": Color("ccd6ee"), "energy": 0.85, "ambient": Color("6c7288"), "fog": Color("26335c"), "mote": Color("a9c4ff")},
+	"ember": {"name": "熔岩深坑", "style": 2, "rule": "地縫噴火，別被推進去",
+		"land": {"platforms": [1, 3], "pillars": 5, "walls": 4}, "ground": {"id": "fire", "n": [2, 3], "r": [1.15, 1.15], "len": 5},
+		"flags": ["2a1a1c", "b8481a"], "floor": Color("5a4a46"), "stone": Color("6a5c5a"), "dark": Color("332a2c"), "sky": Color("1a0b0a"), "sun": Color("ffd2b4"), "energy": 1.25, "ambient": Color("80686c"), "fog": Color("70230f"), "mote": Color("ff7a2a")},
+	"snow": {"name": "霜雪擂台", "style": 3, "rule": "大片冰面容易滑倒",
+		"land": {"platforms": [1, 2], "pillars": 3, "walls": 6}, "ground": {"id": "ice", "n": [2, 3], "r": [2.8, 3.8], "len": 1},
+		"flags": ["2f6a94", "c4d2de"], "floor": Color("a9b9c9"), "stone": Color("8fa3b5"), "dark": Color("5a6b7d"), "sky": Color("1c2836"), "sun": Color("e6edfb"), "energy": 0.7, "ambient": Color("8c9fbc"), "fog": Color("7f9ab5"), "mote": Color("ffffff")},
+	"crypt": {"name": "翠光墓窖", "style": 4, "rule": "高牆擋住視線，轉角近身戰",
+		"land": {"platforms": [0, 1], "halls": 7, "pillars": 6, "walls": 3},
+		"flags": ["1f5a3e", "4a2c66"], "floor": Color("6a7468"), "stone": Color("67736a"), "dark": Color("39443f"), "sky": Color("07110e"), "sun": Color("e2f0e6"), "energy": 0.95, "ambient": Color("6a7d78"), "fog": Color("1c4a3a"), "mote": Color("7dffc0"), "torch": Color("4dffa0")},
 }
 
 const DIFFICULTY := {

@@ -734,7 +734,7 @@ func _vista(to: Node, c: Dictionary) -> void:
 	words.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	words.offset_left = 8
 	words.alignment = BoxContainer.ALIGNMENT_END
-	for l in [_heading(words, m.name, 32, hot), _label(words, Data.THEMES[c.theme].name, 15)]:
+	for l in [_heading(words, m.name, 32, hot), _label(words, "%s：%s" % [Data.THEMES[c.theme].name, Data.THEMES[c.theme].rule], 15)]:
 		l.add_theme_color_override("font_outline_color", Color(0.03, 0.02, 0.04, 0.85))
 		l.add_theme_constant_override("outline_size", 7)
 
@@ -1249,9 +1249,9 @@ func show_help() -> void:
 			_tip(grid, "bomb", Color("ff8a6a"), "火藥桶", "被打破就爆炸，敵我都會受傷。引敵人過去，自己離遠一點。")
 			_tip(grid, "fire", Color("ff8a6a"), "地面會連鎖", "油漬和毒霧碰到火都會燒起來。")
 		"ground":
-			_lead(body, "技能和道具會改變地面。火、毒、冰、油不分敵我，站位前先看清楚。")
+			_lead(body, "技能和道具會改變地面，有些競技場本來就有。除了聖域都不分敵我，站位前先看清楚。")
 			body.add_child(grid)
-			var icons := {"fire": "flames", "oil": "jug", "poison": "cloud", "ice": "snow", "holy": "sun"}
+			var icons := {"fire": "flames", "oil": "jug", "poison": "cloud", "ice": "snow", "mire": "swirl", "holy": "sun"}
 			for k in Data.SURFACES:
 				var x: Dictionary = Data.SURFACES[k]
 				_tip(grid, icons[k], x.color.lightened(0.35), x.name, x.desc)

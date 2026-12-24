@@ -46,7 +46,7 @@ static func _advance(b: Battle, u: Unit) -> void:
 	if foes.is_empty():
 		return
 	foes.sort_custom(func(x, y): return Arena.flat(x.position, u.position) < Arena.flat(y.position, u.position))
-	var full := b.arena.path(u.position, foes[0].position, b.others(u, foes[0]))
+	var full := b.route(u, foes[0].position, foes[0])
 	if Arena.length(full) > u.move and u.move > 0:
 		u.action -= 1
 		u.move += u.speed

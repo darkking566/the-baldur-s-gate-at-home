@@ -190,6 +190,10 @@ static func tex(id: String) -> Texture2D:
 			var a := 0.0
 			var c := Color.WHITE
 			match id:
+				"mire": # 往中心轉的沙紋
+					var ripple := sin(r * 26.0 + v.angle() * 3.0 + k * 3.0) * 0.5 + 0.5
+					a = smoothstep(1.0, 0.8, r + (k - 0.5) * 0.3) * lerpf(0.5, 1.0, ripple)
+					c = Color.WHITE * lerpf(1.6, 0.5, smoothstep(0.2, 0.8, ripple))
 				"dot": a = pow(clampf(1 - r, 0, 1), 3.0) * 0.8 + smoothstep(0.3, 0.1, r) * 0.4 # 亮芯加淡暈
 				"flame", "ghost": # ghost 是不帶顏色的同一種火，給綠火用。上尖下圓，邊緣被雜訊撕開
 					var h := (v.y + 1.0) * 0.5 # 0 頂端 / 1 底部
@@ -405,8 +409,8 @@ func _glow_mesh(mesh: Mesh, color: Color, hot := 2.5) -> MeshInstance3D:
 
 func intro() -> void:
 	var c := battle
-	c._focus = Vector3(0, 0, -8)
-	c.cam_at = Vector3(0, 0, -6)
+	c._focus = Vector3(0, 0, 1 - Arena.HOME)
+	c.cam_at = Vector3(0, 0, 3 - Arena.HOME)
 	c.cam_dist = 13.0
 	c.cam_yaw = 0.5
 	Sound.play("horn")
@@ -1528,7 +1532,7 @@ func surface(sf: Dictionary) -> Node3D:
 	root.position = sf.pos
 	add_child(root)
 	var look: Array = {"fire": ["blob", Color(0.16, 0.05, 0.02, 0.95), 0.0], "oil": ["blob", Color(0.05, 0.035, 0.02, 0.93), 0.0], "poison": ["blob", Color(0.35, 0.6, 0.12, 0.6), 0.5],
-		"ice": ["cracks", Color(0.72, 0.92, 1.0, 0.9), 0.35], "holy": ["rune", Color(1.0, 0.86, 0.45, 0.95), 2.0]}[sf.id]
+		"ice": ["cracks", Color(0.72, 0.92, 1.0, 0.9), 0.35], "mire": ["mire", Color(0.42, 0.23, 0.08, 0.95), 0.0], "holy": ["rune", Color(1.0, 0.86, 0.45, 0.95), 2.0]}[sf.id]
 	var x := decal(Vector3.ZERO, sf.r, look[0], look[1], look[2])
 	x.reparent(root, false)
 	x.rotation.y = randf() * TAU
