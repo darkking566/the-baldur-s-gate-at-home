@@ -3,7 +3,7 @@ extends RefCounted
 ## 一輪挑戰的進度：隊伍、金幣、道具、場次、下一場的挑戰選項，以及營地裡的購買與升級規則。
 
 const CAMP_EVERY := 3
-const PATH_LEVEL := 3
+const PATH_LEVEL := 2
 const REROLL_PRICE := 20
 const SAVE_VERSION := 1
 const HERO_FIELDS := ["title", "lvl", "max_hp", "max_sp", "ac", "hit", "dmg", "init", "save", "speed", "leech",

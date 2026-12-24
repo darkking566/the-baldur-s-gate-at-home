@@ -149,7 +149,7 @@ const SKILLS := {
 	"firebolt": {"name": "小火球", "icon": "fire", "cost": "a", "tgt": "foe", "rng": 12.0, "kind": "hit", "n": 1, "d": 10, "elem": "fire", "fx": ["burn", 2], "ai": 2.0, "desc": "火焰攻擊，命中後使目標燃燒。"},
 }
 
-## perks 是被動效果；流派在 3 級之後可選，選了才能學該流派的技能
+## perks 是被動效果；流派在第一次營地（`Run.PATH_LEVEL`）就能選，選了才能學該流派的技能
 const PERKS := {
 	"sentinel": {"name": "守望", "desc": "藉機攻擊命中時，直接讓對方停下腳步。"},
 	"keen": {"name": "銳利", "desc": "擲出 19 或 20 都算重擊。"},

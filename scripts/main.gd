@@ -546,7 +546,7 @@ func _show_class(info: VBoxContainer, id: String) -> void:
 	for i in k.skills.size():
 		_skill_line(list, k.skills[i], "" if i < 2 else "　升級可學")
 	for p in k.paths.values():
-		_label(list, "流派：%s（3 級）" % p.name, 17, Look.GOLD)
+		_label(list, "流派：%s（%d 級）" % [p.name, Run.PATH_LEVEL], 17, Look.GOLD)
 		var t := _label(list, Data.perk_text(p.perk), 14, Look.DIM)
 		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		for x in p.skills:

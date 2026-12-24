@@ -350,7 +350,7 @@ func saves() -> void:
 	r._roll_boons()
 	ok(not r.boon_offers.has("storm"), "特殊祝福不會重複出現")
 	r.points[r.party[2]] = 1
-	r.party[2].lvl = 3
+	ok(r.can_choose_path(r.party[2]), "第一次營地就能選流派")
 	r.upgrade(r.party[2], "assassin")
 	ok(r.party[2].perk("opener") and r.party[2].skills.has("ambush"), "選流派會得到被動與技能")
 	r.points[r.party[3]] = 1
