@@ -26,9 +26,13 @@ var points := {} # 每位英雄尚未使用的升級點
 var contracts: Array = [] # 下一場可選的挑戰
 
 
-func recruit(classes: Array) -> void:
-	for id in classes:
+## alts 和 classes 一一對應：true 表示用另一套起手技能
+func recruit(classes: Array, alts := []) -> void:
+	for i in classes.size():
+		var id: String = classes[i]
 		var u := Unit.make(id, Data.CLASSES[id], 0)
+		if i < alts.size() and alts[i]:
+			u.skills = Data.CLASSES[id].alt.duplicate()
 		if classes.count(id) > 1:
 			u.title += " " + str(party.filter(func(x): return x.cls == id).size() + 1)
 		party.append(u)
@@ -57,6 +61,19 @@ func make_contract(n: int, m: String) -> Dictionary:
 		theme = Data.THEMES.keys()[rng.randi() % Data.THEMES.size()] if n > 1 else "sand"
 	return {"mod": m, "theme": theme, "elites": elites, "foes": Data.wave(n, rng, m),
 		"gold": roundi(Data.gold_for(n) * Data.MODS[m].gold) + elites * 12}
+
+
+## 剛打贏的這場新達成哪些局外目標；要在 win 之前問
+func goals(contract: Dictionary, feats: Array) -> Array:
+	var boss: bool = contract.mod == "boss"
+	var met := {
+		"start": boss,
+		"venom": feats.size() >= 4,
+		"ram": boss and feats.has("trick"),
+		"blood": boss and not party.any(func(u): return u.cls == "cleric"),
+		"iron": boss and round_no + 1 >= 9,
+	}
+	return Data.UNLOCKS.keys().filter(func(k): return met[k] and not Settings.unlocked.has(k))
 
 
 ## 打贏一場後結算；回傳是否該進營地
@@ -95,7 +112,7 @@ func tips(contract: Dictionary, feats: Array) -> int:
 
 
 func _roll_boons() -> void:
-	var pool := Data.BOONS.keys().filter(func(k): return Data.BOONS[k].has("stat") or not boons.has(k))
+	var pool := Data.BOONS.keys().filter(func(k): return Settings.open(Data.BOONS[k]) and (Data.BOONS[k].has("stat") or not boons.has(k)))
 	boon_offers = []
 	for i in 3:
 		boon_offers.append(pool.pop_at(rng.randi() % pool.size()))
@@ -116,7 +133,7 @@ func take_boon(id: String) -> void:
 
 
 func _roll_trinkets(count: int) -> Array:
-	var pool := Data.TRINKETS.keys().filter(func(k): return Data.TRINKETS[k].tier <= 1 + round_no / 3)
+	var pool := Data.TRINKETS.keys().filter(func(k): return Settings.open(Data.TRINKETS[k]) and Data.TRINKETS[k].tier <= 1 + round_no / 3)
 	var out := []
 	for i in count:
 		out.append(pool.pop_at(rng.randi() % pool.size()))

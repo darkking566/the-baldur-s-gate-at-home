@@ -12,6 +12,7 @@ static var fullscreen := false
 static var quality := 1 # 0 省效能 / 1 高
 static var seen_help := false
 static var best := {} # 難度 -> 最多場數
+static var unlocked := [] # 已達成的 Data.UNLOCKS
 static var file := PATH
 
 
@@ -31,12 +32,13 @@ static func fetch() -> void:
 	quality = clampi(c.get_value("s", "quality", quality), 0, 1)
 	seen_help = c.get_value("s", "seen_help", seen_help)
 	best = c.get_value("s", "best", best)
+	unlocked = c.get_value("s", "unlocked", unlocked)
 
 
 static func keep() -> void:
 	var c := ConfigFile.new()
-	for k in ["music", "sfx", "shake", "pace", "fullscreen", "quality", "seen_help", "best"]:
-		c.set_value("s", k, {"music": music, "sfx": sfx, "shake": shake, "pace": pace, "fullscreen": fullscreen, "quality": quality, "seen_help": seen_help, "best": best}[k])
+	for k in ["music", "sfx", "shake", "pace", "fullscreen", "quality", "seen_help", "best", "unlocked"]:
+		c.set_value("s", k, {"music": music, "sfx": sfx, "shake": shake, "pace": pace, "fullscreen": fullscreen, "quality": quality, "seen_help": seen_help, "best": best, "unlocked": unlocked}[k])
 	c.save(file)
 
 
@@ -56,6 +58,16 @@ static func apply() -> void:
 	view.positional_shadow_atlas_size = 4096 if quality else 1024
 	view.msaa_3d = Viewport.MSAA_4X if quality else Viewport.MSAA_DISABLED
 	Sound.volumes()
+
+
+## 有 need 的飾品與祝福要先解鎖才會出現
+static func open(entry: Dictionary) -> bool:
+	return not entry.has("need") or unlocked.has(entry.need)
+
+
+static func unlock(ids: Array) -> void:
+	unlocked.append_array(ids)
+	keep()
 
 
 ## 回傳是否打破紀錄

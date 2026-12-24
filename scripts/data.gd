@@ -190,30 +190,31 @@ const PERKS := {
 	"flying": {"name": "飛行", "desc": "不受地面效果影響。"},
 }
 
+## skills 的前兩招是起手技能；alt 是解鎖後可以改選的另一套起手
 const CLASSES := {
 	"fighter": {"name": "戰士", "role": "前排．穩定輸出", "hp": 32, "ac": 16, "hit": 5, "dmg": 3, "init": 1, "save": 2, "speed": 9.0, "sp": 4,
-		"atk": [1, 10, MELEE], "skills": ["double", "wind", "surge", "trip"], "color": Color("b8402f"), "weapon": "sword",
+		"atk": [1, 10, MELEE], "skills": ["double", "wind", "surge", "trip"], "alt": ["surge", "trip"], "color": Color("b8402f"), "weapon": "sword",
 		"paths": {"guardian": {"name": "衛士", "perk": "sentinel", "skills": ["taunt", "wall"]}, "duelist": {"name": "決鬥家", "perk": "keen", "skills": ["execute", "charge"]}}},
 	"barbarian": {"name": "野蠻人", "role": "前排．扛傷與擊飛", "hp": 38, "ac": 14, "hit": 5, "dmg": 3, "init": 2, "save": 2, "speed": 10.0, "sp": 4,
-		"atk": [1, 12, MELEE], "skills": ["rage", "launch", "whirl", "roar"], "color": Color("c4752a"), "weapon": "axe",
+		"atk": [1, 12, MELEE], "skills": ["rage", "launch", "whirl", "roar"], "alt": ["whirl", "roar"], "color": Color("c4752a"), "weapon": "axe",
 		"paths": {"berserker": {"name": "狂戰士", "perk": "bloodied", "skills": ["bloodcut", "undying"]}, "earthshaker": {"name": "撼地者", "perk": "crusher", "skills": ["quake", "leap"]}}},
 	"rogue": {"name": "盜賊", "role": "突襲．單體爆發", "hp": 25, "ac": 15, "hit": 6, "dmg": 4, "init": 5, "save": 3, "speed": 11.0, "sp": 4, "sneak": 2,
-		"atk": [1, 6, MELEE], "skills": ["hide", "venom", "blink", "fan"], "color": Color("6a4fa8"), "weapon": "dagger",
+		"atk": [1, 6, MELEE], "skills": ["hide", "venom", "blink", "fan"], "alt": ["blink", "fan"], "color": Color("6a4fa8"), "weapon": "dagger",
 		"paths": {"assassin": {"name": "刺客", "perk": "opener", "skills": ["ambush", "throat"]}, "poisoner": {"name": "毒師", "perk": "toxic", "skills": ["smog", "rupture"]}}},
 	"ranger": {"name": "遊俠", "role": "遠程．控制與狙擊", "hp": 26, "ac": 14, "hit": 6, "dmg": 3, "init": 4, "save": 2, "speed": 10.0, "sp": 4,
-		"atk": [1, 8, 16.0], "skills": ["snipe", "mark", "volley", "snare"], "color": Color("3f8a4a"), "weapon": "bow",
+		"atk": [1, 8, 16.0], "skills": ["snipe", "mark", "volley", "snare"], "alt": ["volley", "snare"], "color": Color("3f8a4a"), "weapon": "bow",
 		"paths": {"beastmaster": {"name": "獸王", "perk": "pack", "skills": ["wolfcall", "packhunt"]}, "sharpshooter": {"name": "神射手", "perk": "longshot", "skills": ["pierce", "blastarrow"]}}},
 	"wizard": {"name": "法師", "role": "遠程．範圍傷害", "hp": 21, "ac": 13, "hit": 5, "dmg": 2, "init": 2, "save": 2, "speed": 9.0, "sp": 6,
-		"atk": [1, 10, 16.0], "elem": "bolt", "skills": ["fireball", "missile", "misty", "wave"], "color": Color("2f68b8"), "weapon": "staff",
+		"atk": [1, 10, 16.0], "elem": "bolt", "skills": ["fireball", "missile", "misty", "wave"], "alt": ["missile", "wave"], "color": Color("2f68b8"), "weapon": "staff",
 		"paths": {"pyromancer": {"name": "炎術士", "perk": "pyro", "skills": ["firewall", "meteor"]}, "cryomancer": {"name": "霜術士", "perk": "chill", "skills": ["icelance", "blizzard"]}}},
 	"cleric": {"name": "牧師", "role": "支援．治療與強化", "hp": 29, "ac": 16, "hit": 5, "dmg": 3, "init": 0, "save": 3, "speed": 9.0, "sp": 6,
-		"atk": [1, 8, MELEE], "skills": ["cure", "word", "bless", "guard"], "color": Color("d8cfae"), "weapon": "mace",
+		"atk": [1, 8, MELEE], "skills": ["cure", "word", "bless", "guard"], "alt": ["word", "bless"], "color": Color("d8cfae"), "weapon": "mace",
 		"paths": {"light": {"name": "光輝祭司", "perk": "grace", "skills": ["sanctum", "dawn"]}, "war": {"name": "戰爭祭司", "perk": "zeal", "skills": ["smite", "crusade"]}}},
 	"warlock": {"name": "邪術師", "role": "遠程．詛咒與聚怪", "hp": 24, "ac": 13, "hit": 5, "dmg": 3, "init": 2, "save": 2, "speed": 9.0, "sp": 5,
-		"atk": [1, 10, 15.0], "elem": "dark", "skills": ["hex", "drain", "grasp", "dread"], "color": Color("7a2f86"), "weapon": "tome",
+		"atk": [1, 10, 15.0], "elem": "dark", "skills": ["hex", "drain", "grasp", "dread"], "alt": ["grasp", "dread"], "color": Color("7a2f86"), "weapon": "tome",
 		"paths": {"summoner": {"name": "契約師", "perk": "soulfeast", "skills": ["imp", "pact"]}, "voidcaller": {"name": "虛空使", "perk": "doom", "skills": ["soulburst", "voidray"]}}},
 	"monk": {"name": "武僧", "role": "機動．連打與暈眩", "hp": 28, "ac": 15, "hit": 6, "dmg": 3, "init": 4, "save": 3, "speed": 12.0, "sp": 5,
-		"atk": [1, 8, MELEE], "skills": ["flurry", "stunfist", "windstep", "palm"], "color": Color("d08a2e"), "weapon": "",
+		"atk": [1, 8, MELEE], "skills": ["flurry", "stunfist", "windstep", "palm"], "alt": ["windstep", "palm"], "color": Color("d08a2e"), "weapon": "",
 		"paths": {"windwalker": {"name": "御風者", "perk": "flow", "skills": ["shadowkick", "cyclone"]}, "ironmonk": {"name": "金剛", "perk": "ironbody", "skills": ["meditate", "spiritline"]}}},
 }
 
@@ -314,6 +315,9 @@ const TRINKETS := {
 	"scythe": {"name": "收割者之鐮", "icon": "moon", "price": 180, "tier": 3, "perk": "reaper"},
 	"feather": {"name": "不死鳥之羽", "icon": "fire", "price": 170, "tier": 3, "perk": "phoenix"},
 	"razor": {"name": "銳鋒磨石", "icon": "sword", "price": 160, "tier": 3, "perk": "keen"},
+	"venomsac": {"name": "淬毒囊", "icon": "venom", "price": 120, "tier": 1, "perk": "toxic", "need": "venom"},
+	"ram": {"name": "攻城槌", "icon": "hammer", "price": 110, "tier": 1, "perk": "crusher", "need": "ram"},
+	"ironskin": {"name": "金剛符", "icon": "dome", "price": 170, "tier": 3, "perk": "ironbody", "need": "iron"},
 }
 
 ## 打贏首領後三選一，全隊生效。有 stat 的可以重複拿；都沒有的在 Run.win 生效
@@ -339,6 +343,16 @@ const BOONS := {
 	"tide": {"name": "生命之潮", "icon": "drop", "perk": "tide"},
 	"vigor": {"name": "不竭之火", "icon": "fire", "desc": "場間休息改為恢復五成生命，並恢復 1 點能量。"},
 	"fame": {"name": "聲名遠播", "icon": "coin", "desc": "每場獲得的金幣多三成。"},
+	"bloodfeast": {"name": "嗜血盛宴", "icon": "fang", "stat": "leech", "v": 2, "desc": "全隊武器命中時恢復 2 生命", "need": "blood"},
+}
+
+## 局外解鎖：達成一次就永久開放，只給新選項，不加數值。條件在 Run.goals，內容靠上面各表的 need 對應。
+const UNLOCKS := {
+	"start": {"name": "初嘗勝果", "icon": "crown", "goal": "打贏一場首領戰", "gift": "選隊伍時，每名鬥士可以改用另一套起手技能"},
+	"venom": {"name": "滿場喝采", "icon": "coin", "goal": "同一場拿到四種觀眾打賞", "gift": "飾品「淬毒囊」：武器命中使目標中毒"},
+	"ram": {"name": "就地取材", "icon": "bomb", "goal": "在首領戰拿到「借刀殺人」打賞", "gift": "飾品「攻城槌」：推人撞上障礙會造成傷害"},
+	"blood": {"name": "以血還血", "icon": "fang", "goal": "隊伍裡沒有牧師，打贏一場首領戰", "gift": "祝福「嗜血盛宴」：全隊武器命中恢復生命"},
+	"iron": {"name": "百戰不倒", "icon": "shield", "goal": "打贏第 9 場或更後面的首領戰", "gift": "飾品「金剛符」：受到的所有傷害 -2"},
 }
 
 const MODS := {

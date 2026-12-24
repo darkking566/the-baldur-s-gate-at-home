@@ -24,6 +24,7 @@ func _run() -> void:
 		terrain()
 		feats()
 		masteries()
+		unlocks()
 		saves()
 	Unit.bare = true
 	var teams := [["fighter", "cleric", "wizard", "ranger"], ["barbarian", "rogue", "cleric", "warlock"],
@@ -40,6 +41,7 @@ func _run() -> void:
 		got.sort()
 		print("%s：撐過 %s 場" % [t, got])
 	print("喝采 ", _feats)
+	print("目標 ", _goals)
 	print("自動檢查通過" if fails == 0 else "%d 項失敗" % fails)
 	quit(1 if fails else 0)
 
@@ -278,6 +280,7 @@ func deep_rules() -> void:
 
 
 var _feats := {} # 自動對戰裡各種精彩打法出現幾次
+var _goals := {} # 目標 -> 有幾輪達成
 
 func feats() -> void:
 	var run := Run.new()
@@ -322,6 +325,55 @@ func masteries() -> void:
 				ok(after != before and said != "" and after.sp >= 0, "精通有效果：%s %s" % [k, w])
 		u.free()
 	ok(var_to_str(Data.SKILLS) == raw, "精通不會改到技能原始資料")
+
+
+## 局外解鎖：條件、內容開關、保存、另一套起手
+func unlocks() -> void:
+	Settings.file = "user://selfcheck.cfg"
+	var gated := []
+	for k in Data.UNLOCKS:
+		ok(ResourceLoader.exists("res://icons/%s.svg" % Data.UNLOCKS[k].icon), "解鎖圖示存在：" + k)
+	for x in Data.TRINKETS.values() + Data.BOONS.values():
+		if x.has("need"):
+			gated.append(x.need)
+			ok(ResourceLoader.exists("res://icons/%s.svg" % x.icon), "獎勵圖示存在：" + x.name)
+	gated.sort()
+	ok(gated == ["blood", "iron", "ram", "venom"], "每個目標都有對應的獎勵")
+	for id in Data.CLASSES:
+		var c: Dictionary = Data.CLASSES[id]
+		ok(c.alt.size() == 2 and c.alt.all(func(k): return c.skills.has(k)) and c.alt != c.skills.slice(0, 2), "另一套起手是該職業的技能：" + id)
+	var r := Run.new()
+	r.recruit(["fighter", "fighter", "rogue", "wizard"], [true, false])
+	ok(r.party[0].skills == ["surge", "trip"] and r.party[1].skills == ["double", "wind"], "同職業可以各用一套起手")
+	r.points[r.party[0]] = 1
+	r.upgrade(r.party[0], "double")
+	ok(r.party[0].skills.has("double") and Data.CLASSES.fighter.alt.size() == 2, "沒選的起手之後學得到，也不會改到原始資料")
+	var boss := {"mod": "boss"}
+	ok(r.goals({"mod": "none"}, ["trick", "clean", "swift"]) == [], "三種打賞還不解鎖")
+	ok(r.goals({"mod": "none"}, ["trick", "clean", "swift", "chain"]) == ["venom"], "四種打賞才解鎖")
+	r.round_no = 7
+	ok(r.goals(boss, ["trick"]) == ["start", "ram", "blood"], "第 8 場以前沒有百戰不倒")
+	r.round_no = 8
+	r.party[2].cls = "cleric"
+	ok(r.goals(boss, []) == ["start", "iron"], "有牧師就沒有以血還血")
+	r.rng.seed = 1
+	for i in 200:
+		r._roll_boons()
+		ok((r._roll_trinkets(4) + r.boon_offers).all(func(k): return not k in ["venomsac", "ram", "ironskin", "bloodfeast"]), "沒解鎖就抽不到")
+	Settings.unlock(["blood", "iron"])
+	ok(r.goals(boss, []) == ["start"], "達成過的不再通知")
+	var seen := {}
+	for i in 200:
+		r._roll_boons()
+		for k in r._roll_trinkets(4) + r.boon_offers:
+			seen[k] = true
+	ok(seen.has("bloodfeast") and seen.has("ironskin") and not seen.has("ram"), "解鎖後才抽得到")
+	Settings.unlocked = []
+	Settings.fetch()
+	ok(Settings.unlocked == ["blood", "iron"], "解鎖會保存")
+	Settings.unlocked = []
+	DirAccess.remove_absolute(Settings.file)
+	r.dispose()
 
 
 func saves() -> void:
@@ -378,7 +430,10 @@ func saves() -> void:
 func play(team: Array, id: int) -> int:
 	var run := Run.new()
 	run.rng.seed = id
-	run.recruit(team)
+	var open := OS.get_environment("OPEN") # 量平衡用：1 = 全部解鎖，alt = 再加上全隊用另一套起手
+	Settings.unlocked = Data.UNLOCKS.keys() if open else []
+	run.recruit(team, [true, true, true, true] if open == "alt" else [])
+	var met := {}
 	while run.round_no < 40:
 		if run.contracts.is_empty():
 			run.make_contracts()
@@ -397,6 +452,8 @@ func play(team: Array, id: int) -> int:
 			break
 		for k in feats:
 			_feats[k] = _feats.get(k, 0) + 1
+		for k in run.goals(contract, feats):
+			met[k] = true
 		var camp := run.win(contract, feats)
 		for k in run.stash.duplicate():
 			run.take_stash(run.party[run.rng.randi() % 4], k)
@@ -418,6 +475,8 @@ func play(team: Array, id: int) -> int:
 					run.buy_weapon(u)
 				else:
 					run.buy_armor(u)
+	for k in met:
+		_goals[k] = _goals.get(k, 0) + 1
 	var n := run.round_no
 	run.dispose()
 	return n

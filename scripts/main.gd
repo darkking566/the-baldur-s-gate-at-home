@@ -7,6 +7,7 @@ var run: Run
 var saved: Run # 標題讀到的存檔，按「繼續」才會接手
 var battle: Battle
 var picked: Array = []
+var alts: Array = [] # 和 picked 一一對應：是否用另一套起手技能
 var shown := "fighter" # 選隊伍時右側說明的職業
 var difficulty := "normal"
 var chosen: Unit # 營地裡目前選中的英雄
@@ -147,6 +148,9 @@ func _fight(contract: Dictionary) -> void:
 		_beaten_by = contract.foes
 		show_end()
 		return
+	var fresh := run.goals(contract, feats)
+	if not fresh.is_empty():
+		Settings.unlock(fresh) # 先解鎖，這次營地就可能抽到
 	var tips := run.tips(contract, feats)
 	var camp := run.win(contract, feats)
 	if camp:
@@ -155,6 +159,9 @@ func _fight(contract: Dictionary) -> void:
 		show_camp()
 	else:
 		show_contracts(contract.merged({"tips": tips}))
+	if not fresh.is_empty():
+		Sound.play("level")
+		show_unlocks(fresh)
 
 
 ## 勝利橫幅下面依序蓋上這場的精彩表現與打賞
@@ -441,7 +448,7 @@ func show_title(note := "") -> void:
 		_label(t, "已完成 %d 場．%s" % [saved.round_no, Data.DIFFICULTY[saved.difficulty].name], 14, Look.DIM)
 	elif FileAccess.file_exists(Run.save_path):
 		_label(v, "找到存檔，但讀不出來。開始新挑戰會刪除它。", 16, Look.RED)
-	for o in [["新的挑戰", show_recruit], ["玩法說明", show_help], ["設定", show_settings], ["離開遊戲", get_tree().quit]]:
+	for o in [["新的挑戰", show_recruit], ["解鎖目標　%d / %d" % [Settings.unlocked.size(), Data.UNLOCKS.size()], show_unlocks], ["玩法說明", show_help], ["設定", show_settings], ["離開遊戲", get_tree().quit]]:
 		_button(v, o[0], o[1], true, 21).custom_minimum_size.y = 50
 	_spring(v)
 	var best := []
@@ -470,7 +477,8 @@ func show_recruit() -> void:
 	_set_scene("title")
 	var v := _vbox(_page(0.62, "recruit"), 14)
 	_heading(v, "召集隊伍", 44)
-	_label(v, "選四名鬥士，職業可以重複。每打贏三場進一次營地。", 18, Look.DIM)
+	var kits := Settings.unlocked.has("start")
+	_label(v, "選四名鬥士，職業可以重複。每打贏三場進一次營地。" + ("按頭像下方的按鈕可以換起手技能。" if kits else ""), 18, Look.DIM)
 	var body := _hbox(v, 18)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var grid := GridContainer.new()
@@ -494,14 +502,20 @@ func show_recruit() -> void:
 		_label(t, c.role, 14, Look.DIM).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_show_class(info, shown)
 	var row := _hbox(v, 12)
-	row.custom_minimum_size.y = 92
+	row.custom_minimum_size.y = 154 if kits else 92 # 先留好按鈕的高度，選人時版面才不會跳
 	for i in 4:
 		var has := i < picked.size()
-		var card := _card(row, "移除%d" % i, _unpick.bind(i), has, Look.GOLD if has else Color("6b5a3c"), has)
+		var slot := _vbox(row, 6)
+		var card := _card(slot, "移除%d" % i, _unpick.bind(i), has, Look.GOLD if has else Color("6b5a3c"), has)
 		card[0].custom_minimum_size = Vector2(92, 92)
 		if has:
 			_pic(card[1], Look.face_of(picked[i], self), 70)
 			card[0].tooltip_text = "移除" + Data.CLASSES[picked[i]].name
+			if kits:
+				var c: Dictionary = Data.CLASSES[picked[i]]
+				var kit: Array = c.alt if alts[i] else c.skills.slice(0, 2)
+				var b := _button(slot, "\n".join(kit.map(func(k): return Data.SKILLS[k].name)), _swap.bind(i), true, 14)
+				b.tooltip_text = "起手技能（按一下換另一套）\n" + "\n".join(kit.map(func(k): return "%s：%s" % [Data.SKILLS[k].name, Data.SKILLS[k].desc]))
 		else:
 			_heading(card[1], str(i + 1), 34, Look.DIM).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_spring(row)
@@ -599,12 +613,19 @@ func _skill_line(to: Node, id: String, note: String) -> void:
 
 func _pick(id: String) -> void:
 	picked.append(id)
+	alts.append(false)
 	shown = id
 	show_recruit()
 
 
 func _unpick(i: int) -> void:
 	picked.remove_at(i)
+	alts.remove_at(i)
+	show_recruit()
+
+
+func _swap(i: int) -> void:
+	alts[i] = not alts[i]
 	show_recruit()
 
 
@@ -621,7 +642,7 @@ func _start() -> void:
 	run = Run.new()
 	run.rng.randomize()
 	run.difficulty = difficulty
-	run.recruit(picked)
+	run.recruit(picked, alts)
 	run.make_contracts()
 	run.store()
 	_fight(run.contracts[0])
@@ -1154,6 +1175,24 @@ func _back() -> void:
 		show_pause()
 	else:
 		_close_over()
+
+
+## 局外目標一覽；fresh 有值時只列剛達成的
+func show_unlocks(fresh := []) -> void:
+	var v := _open_over("解鎖目標" if fresh.is_empty() else "解鎖了新選項", 760)
+	if fresh.is_empty():
+		_label(v, "達成一次就永久開放，任何難度都算。只增加選項，不加永久數值。", 16, Look.DIM)
+	for id in (Data.UNLOCKS if fresh.is_empty() else fresh):
+		var x: Dictionary = Data.UNLOCKS[id]
+		var done := Settings.unlocked.has(id)
+		var h := _hbox(v, 14)
+		_pic(h, Look.icon(x.icon), 44, Look.GOLD if done else Look.DIM)
+		var t := _vbox(h, 2)
+		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_label(t, x.name + ("　已達成" if done else ""), 20, Look.GOLD if done else Look.TEXT)
+		_label(t, "目標：" + x.goal, 16, Look.DIM if done else Look.TEXT)
+		_label(t, "開放：" + x.gift, 16, Look.TEXT if done else Look.DIM)
+	_button(v, "知道了", _close_over, true, 21)
 
 
 func show_settings() -> void:
