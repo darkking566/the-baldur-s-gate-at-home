@@ -24,6 +24,7 @@ func _run() -> void:
 		terrain()
 		feats()
 		masteries()
+		trinkets()
 		saves()
 	Unit.bare = true
 	var teams := [["fighter", "cleric", "wizard", "ranger"], ["barbarian", "rogue", "cleric", "warlock"],
@@ -324,6 +325,52 @@ func masteries() -> void:
 	ok(var_to_str(Data.SKILLS) == raw, "精通不會改到技能原始資料")
 
 
+## 飾品上限與替換：數值要能完整還原，換下的回到戰利品
+func trinkets() -> void:
+	for id in Data.TRINKETS:
+		var r := Run.new()
+		r.recruit(["fighter"])
+		var u := r.party[0]
+		var had := Run.HERO_FIELDS.map(func(k): return var_to_str(u.get(k)))
+		r._wear(u, id, "")
+		r._take_off(u, id)
+		ok(Run.HERO_FIELDS.map(func(k): return var_to_str(u.get(k))) == had and r.stash == [id], "脫下會完整還原：" + id)
+		r.dispose()
+	var r := Run.new()
+	r.recruit(["fighter"])
+	var u := r.party[0]
+	r.stash = ["heart", "ring", "razor", "belt"]
+	u.hp = 5
+	for k in ["heart", "ring", "razor", "belt"]:
+		r.take_stash(u, k)
+	ok(u.trinkets == ["heart", "ring", "razor"] and r.stash == ["belt"], "最多戴三件")
+	ok(u.hp == 5, "戴飾品不會補血")
+	r.gold = 100
+	r.offers = ["eye"]
+	r.buy_trinket(u, "eye")
+	ok(r.gold == 100 and r.offers == ["eye"], "戴滿又沒選換下哪件，不會扣錢")
+	r.gold = 10
+	r.buy_trinket(u, "eye", "ring")
+	ok(u.trinkets.has("ring") and r.stash == ["belt"], "錢不夠不會先脫掉")
+	r.gold = 100
+	r.buy_trinket(u, "eye", "ring")
+	ok(r.gold == 10 and u.trinkets == ["heart", "razor", "eye"] and r.stash == ["belt", "ring"], "買新的可以換下舊的")
+	u.perks.append("keen") # 流派也給了同一個效果
+	r.take_stash(u, "belt", "razor")
+	ok(u.perk("keen") and u.trinkets == ["heart", "eye", "belt"], "換下飾品不會弄丟流派的效果")
+	Run.save_path = "user://selfcheck.dat"
+	u.trinkets = ["ring", "boots", "belt", "eye", "orb"] # 沒有上限時的舊存檔
+	u.ac += 1
+	r.stash = []
+	var ac := u.ac
+	r.store()
+	var l := Run.restore()
+	ok(l.party[0].trinkets == ["belt", "eye", "orb"] and l.stash == ["ring", "boots"] and l.party[0].ac == ac - 1, "舊存檔超過的退回戰利品")
+	l.dispose()
+	r.dispose()
+	Run.erase()
+
+
 func saves() -> void:
 	Run.save_path = "user://selfcheck.dat"
 	Run.erase()
@@ -375,6 +422,18 @@ func saves() -> void:
 	ok(not FileAccess.file_exists(Run.save_path), "可以刪除存檔")
 
 
+## 戴滿就換掉最便宜的；新的沒有比較貴就不換
+func _dress(run: Run, u: Unit, id: String, how: Callable) -> void:
+	var out := ""
+	if run.is_full(u):
+		for k in u.trinkets:
+			if out == "" or Data.TRINKETS[k].price < Data.TRINKETS[out].price:
+				out = k
+		if Data.TRINKETS[id].price <= Data.TRINKETS[out].price:
+			return
+	how.call(u, id, out)
+
+
 func play(team: Array, id: int) -> int:
 	var run := Run.new()
 	run.rng.seed = id
@@ -399,7 +458,7 @@ func play(team: Array, id: int) -> int:
 			_feats[k] = _feats.get(k, 0) + 1
 		var camp := run.win(contract, feats)
 		for k in run.stash.duplicate():
-			run.take_stash(run.party[run.rng.randi() % 4], k)
+			_dress(run, run.party[run.rng.randi() % 4], k, run.take_stash)
 		if camp:
 			run.take_boon(run.boon_offers[run.rng.randi() % run.boon_offers.size()])
 			for u in run.party:
@@ -410,6 +469,9 @@ func play(team: Array, id: int) -> int:
 					if not deep.is_empty():
 						opts = [deep[run.rng.randi() % deep.size()]]
 				run.upgrade(u, opts[run.rng.randi() % (2 if opts.size() > 1 and opts[0].kind != "stat" else opts.size())].id)
+			if OS.has_environment("GEAR"): # 量平衡用：先把錢花在飾品上
+				for k in run.offers.duplicate():
+					_dress(run, run.party[run.rng.randi() % 4], k, run.buy_trinket)
 			while run.items.heal < 3 and run.gold >= 25:
 				run.buy_item("heal")
 			for i in 8:

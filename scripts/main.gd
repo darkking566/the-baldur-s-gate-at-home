@@ -658,7 +658,7 @@ func show_contracts(won := {}) -> void:
 		_label(t, "%s　%d 級" % [u.title, u.lvl], 18)
 		_bar(t, float(u.hp) / u.max_hp, Color("b83a30"), "生命 %d / %d" % [u.hp, u.max_hp])
 		_bar(t, float(u.sp) / maxi(1, u.max_sp), Color("3f7fc0"), "能量 %d / %d" % [u.sp, u.max_sp])
-	_stash(v)
+	_stash(v, 1)
 	_boon_line(v)
 	_spring(v)
 	var line := _hbox(v, 20)
@@ -764,21 +764,44 @@ func _track(to: Node) -> void:
 
 
 ## 打贏得到、還沒分配的飾品
-func _stash(to: Node) -> void:
-	for id in run.stash:
+func _stash(to: Node, rows: int) -> void:
+	if run.stash.is_empty():
+		return
+	var list := _scroll(to)
+	var box: ScrollContainer = list.get_parent().get_parent()
+	box.size_flags_vertical = Control.SIZE_FILL
+	box.custom_minimum_size.y = mini(run.stash.size(), rows) * 84
+	var loot := run.stash.duplicate()
+	loot.reverse() # 剛拿到的在最上面
+	for id in loot:
 		var t: Dictionary = Data.TRINKETS[id]
-		var h := _hbox(_panel(to), 12)
+		var h := _hbox(_panel(list), 12)
 		_pic(h, Look.icon(t.icon), 34, Look.GOLD)
 		var v := _vbox(h, 0)
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_label(v, "戰利品：" + t.name, 18, Look.GOLD)
 		_label(v, Data.trinket_desc(id), 14, Look.DIM).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		for u in run.party:
-			_button(h, "給" + u.title, _give.bind(u, id), run.can_wear(u, id), 15)
+			_button(h, "給" + u.title, _wear_or_swap.bind(u, id, _give.bind(u, id)), run.can_wear(u, id), 15)
 
 
-func _give(u: Unit, id: String) -> void:
-	run.take_stash(u, id)
+## 還有空位就直接戴；戴滿了先問要換下哪一件，再把答案交給 action
+func _wear_or_swap(u: Unit, id: String, action: Callable) -> void:
+	if not run.is_full(u):
+		action.call("")
+		return
+	var v := _open_over("%s已經戴滿 %d 件" % [u.title, Run.WEAR_MAX], 620)
+	_label(v, "要戴上「%s」（%s），換下哪一件？換下的會放回戰利品，可以給別人。" % [Data.TRINKETS[id].name, Data.trinket_desc(id)], 17).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for k in u.trinkets:
+		var t: Dictionary = Data.TRINKETS[k]
+		_row(v, t.icon, Color("c79be8") if t.has("perk") else Color("a8b088"), t.name, Data.trinket_desc(k), "換下", func():
+			_close_over()
+			action.call(k))
+	_button(v, "不換了", _close_over, true, 21)
+
+
+func _give(out: String, u: Unit, id: String) -> void:
+	run.take_stash(u, id, out)
 	Sound.play("level")
 	if run.round_no % Run.CAMP_EVERY == 0:
 		u.refill()
@@ -906,7 +929,7 @@ func show_camp() -> void:
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_spring(middle)
-	_stash(middle)
+	_stash(middle, 5)
 	var right := _panel(cols, 560)
 	var tabs := _hbox(right, 8)
 	for k in TABS:
@@ -963,6 +986,7 @@ func _camp_party(to: Node) -> void:
 		flow.add_child(t)
 	for k in u.perks:
 		_label(list, Data.perk_text(k), 14, Look.GOLD).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label(list, "飾品 %d / %d%s" % [u.trinkets.size(), Run.WEAR_MAX, "　" + "、".join(u.trinkets.map(func(k): return Data.TRINKETS[k].name)) if u.trinkets else ""], 15).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for k in u.trinkets:
 		if not Data.TRINKETS[k].has("perk"):
 			_label(list, "%s：%s" % [Data.TRINKETS[k].name, Data.trinket_desc(k)], 14, Look.DIM)
@@ -1010,11 +1034,11 @@ func _camp_gear(list: Node) -> void:
 	_label(list, "替%s買裝備" % u.title, 17, Look.DIM)
 	_row(list, "sword", Color("d8a070"), "強化武器 +%d" % (u.weapon_lv + 1), "命中 +1、傷害 +1", str(run.weapon_price(u)), _buy.bind(run.buy_weapon.bind(u)), run.gold >= run.weapon_price(u))
 	_row(list, "shield", Color("7fa8d8"), "強化護甲 +%d" % (u.armor_lv + 1), "防禦 +1", str(run.armor_price(u)), _buy.bind(run.buy_armor.bind(u)), run.gold >= run.armor_price(u))
-	_label(list, "本次飾品", 17, Look.DIM)
+	_label(list, "本次飾品（已戴 %d / %d 件%s）" % [u.trinkets.size(), Run.WEAR_MAX, "，買了要換下一件" if run.is_full(u) else ""], 17, Look.DIM)
 	for k in run.offers:
 		var t: Dictionary = Data.TRINKETS[k]
 		_row(list, t.icon, Color("c79be8") if t.has("perk") else Color("a8b088"), t.name,
-			Data.trinket_desc(k) + ("" if run.can_wear(u, k) else "（已經有這個效果）"), str(t.price), _buy.bind(run.buy_trinket.bind(u, k)), run.gold >= t.price and run.can_wear(u, k))
+			Data.trinket_desc(k) + ("" if run.can_wear(u, k) else "（已經有這個效果）"), str(t.price), _wear_or_swap.bind(u, k, func(out): _buy(run.buy_trinket.bind(u, k, out))), run.gold >= t.price and run.can_wear(u, k))
 	_row(list, "dice", Color("9a9088"), "換一批飾品", "重新抽四件", str(Run.REROLL_PRICE), _buy.bind(run.reroll), run.gold >= Run.REROLL_PRICE)
 
 
