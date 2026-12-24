@@ -23,8 +23,11 @@ func _run() -> void:
 		deep_rules()
 		terrain()
 		feats()
+		wits()
+		tactics()
 		masteries()
 		unlocks()
+		trinkets()
 		saves()
 	Unit.bare = true
 	var teams := [["fighter", "cleric", "wizard", "ranger"], ["barbarian", "rogue", "cleric", "warlock"],
@@ -306,6 +309,130 @@ func feats() -> void:
 	run.dispose()
 
 
+## 智力分級：指揮、命令失效、挑位置、拉開距離
+func wits() -> void:
+	for id in Data.ENEMIES:
+		ok(Data.WITS.has(Data.ENEMIES[id].get("wits", 2)), "智力有對應說明：" + id)
+	for i in 10:
+		var run := Run.new()
+		run.recruit(["fighter", "ranger", "wizard", "cleric"])
+		var b := make_battle(i, run.party, 4, {}, {"theme": "sand", "foes": ["shaman", "archer", "skeleton", "warden"]})
+		b.surfaces.clear()
+		var foes := b.units.filter(func(x): return x.team == 1)
+		var boss: Unit = foes[0]
+		Brain._lead(b, foes[1])
+		ok(b.told().is_empty(), "不夠聰明的不會下命令")
+		Brain._lead(b, boss)
+		ok(b.told().id == "focus" and b.told().target.team == 0, "會下令圍攻")
+		var prey: Unit = b.told().target
+		ok(Brain._wanted(b, foes[1], prey) > Brain._wanted(b, foes[2], prey) and Brain._wanted(b, foes[2], prey) > 0, "笨的只聽懂一半")
+		ok(Brain._wanted(b, run.party[0], prey) == 0, "玩家隊伍不受敵方命令影響")
+		Brain._lead(b, foes[3])
+		ok(b.told().by == boss, "同時只有一個指揮官")
+		boss.status["stun"] = 1
+		ok(b.told().is_empty(), "指揮官暈眩時命令失效")
+		boss.status.clear()
+		boss.hp = 1
+		run.party[0].position = b.arena.nearest_free(boss.position + Vector3(1.5, 0, 0), b.others(run.party[0]))
+		Brain._lead(b, boss)
+		ok(b.told().id == "guard" and Brain._wanted(b, foes[1], run.party[0]) > 0, "受威脅時叫人保護")
+		b.hurt(boss, 999, run.party[0], "")
+		ok(b.command.is_empty(), "指揮官倒下命令就沒了")
+		# 弓手打完會離開身邊的人，但不會遠到追不上
+		var bow: Unit = foes[1]
+		for x in b.units:
+			if x != bow:
+				x.position = Vector3(-12, 0, 0)
+		bow.position = b.arena.nearest_free(Vector3.ZERO, [])
+		run.party[0].position = b.arena.nearest_free(bow.position + Vector3(3, 0, 0), b.others(run.party[0]))
+		bow.begin_turn(false)
+		bow.action = 0
+		var gap := Arena.flat(bow.position, run.party[0].position)
+		var high := bow.position.y > Battle.LEDGE # 在高台上留著占高地也合理
+		Brain._fall_back(b, bow)
+		ok((high or Arena.flat(bow.position, run.party[0].position) > gap + 0.9) and bow.move >= -0.01, "遠程打完會拉開距離")
+		# 挑過的位置不會比原本差，也真的能出手
+		bow.position = b.arena.nearest_free(Vector3(0, 0, -5), [])
+		bow.begin_turn(false)
+		var s := Data.resolve(bow, Data.attack(bow), "attack")
+		var t: Unit = run.party[0]
+		if b.check(bow, s, t, t.position, bow.position) == "":
+			var best := {"s": s, "t": t, "p": t.position, "path": PackedVector3Array([bow.position])}
+			var before: float = b.odds(bow, s, t, bow.position).p
+			Brain._stand(b, bow, best)
+			ok(b.check(bow, s, t, t.position, best.path[-1]) == "" and b.odds(bow, s, t, best.path[-1]).p >= before - 0.001, "換的位置不會更差")
+			ok(Arena.length(best.path) <= bow.move + 0.01, "換位置不會走超過移動力")
+		for x in run.party:
+			b.remove_child(x)
+		b.free()
+		run.dispose()
+
+
+## 懂戰術的 AI：範圍技多炸幾個、先鋪墊、借高台、開場不送頭
+func tactics() -> void:
+	var fell := 0
+	var tried := 0
+	for i in 20:
+		var run := Run.new()
+		run.recruit(["wizard", "warlock", "barbarian", "ranger"])
+		var b := make_battle(i, run.party, 4, {}, {"theme": "sand", "foes": ["orc", "orc", "goblin"]})
+		b.surfaces.clear()
+		var foes := b.units.filter(func(x): return x.team == 1)
+		b.units.filter(func(x): return x.team == 2).map(func(x): x.hp = 0)
+		for x in b.units:
+			x.position = Vector3(-14, 0, 0)
+		var mage := run.party[0]
+		var ball := Data.resolve(mage, Data.SKILLS.fireball, "fireball")
+		foes[0].position = Vector3(-2.5, 0, 0)
+		foes[1].position = Vector3(2.5, 0, 0)
+		var aims := Brain._aims(b, mage, ball, foes[0])
+		ok(aims.any(func(p): return Arena.flat(p, Vector3.ZERO) < 0.1), "範圍技會瞄兩人中間")
+		mage.wits = 1
+		ok(Brain._aims(b, mage, ball, foes[0]).size() == 1, "憑本能的只瞄腳下")
+		# 鋪墊：能先詛咒就先詛咒
+		var hexer := run.party[1]
+		hexer.position = b.arena.nearest_free(Vector3(0, 0, 9), [])
+		foes[0].position = b.arena.nearest_free(Vector3(0, 0, 4), [hexer.position])
+		foes[1].hp = 0
+		foes[2].hp = 0
+		hexer.begin_turn(false)
+		if b.check(hexer, Data.resolve(hexer, Data.SKILLS.hex, "hex"), foes[0], foes[0].position, hexer.position) == "":
+			var first := Brain._plan(b, hexer)
+			ok(not first.is_empty() and first.s.id == "hex", "先詛咒再攻擊")
+		# 高台邊的人會被推下去
+		var brute := run.party[2]
+		for q in b.arena.platforms:
+			for r in b.arena.ramps:
+				if not q.grow(0.1).intersects(r.rect):
+					continue
+				var out := Vector3(-r.dir.x, 0, -r.dir.y)
+				var top := b.arena.grounded(Vector3(q.get_center().x, 0, q.get_center().y))
+				foes[0].position = top + out * (absf(r.dir.dot(q.size)) / 2 - 0.6)
+				brute.position = b.arena.nearest_free(foes[0].position - out * 1.4 + Vector3(out.z, 0, out.x) * 0.9, [foes[0].position])
+				if absf(brute.position.y - top.y) > 0.3:
+					continue
+				brute.begin_turn(false)
+				var s := Data.resolve(brute, Data.COMMON.shove, "shove")
+				var one := {"s": s, "t": foes[0], "p": foes[0].position, "path": PackedVector3Array([brute.position])}
+				tried += 1
+				Brain._stand(b, brute, one, Brain._around(b, brute, foes[0]))
+				fell += int(Brain._shove_value(b, brute, foes[0], one.path[-1], s.push) == 10.0)
+		# 開場不會自己走進對方衝得到的範圍
+		foes[0].position = b.arena.nearest_free(Vector3(0, 0, -Arena.HOME), [])
+		for x in run.party:
+			x.position = Vector3(-14, 0, 0)
+		brute.position = b.arena.nearest_free(Vector3(0, 0, Arena.HOME), [])
+		foes[0].begin_turn(true)
+		b.turn_no = 1
+		Brain._advance(b, foes[0])
+		ok(Arena.flat(foes[0].position, brute.position) >= brute.speed + brute.atk[2] - 0.01, "開場不會送上門")
+		for x in run.party:
+			b.remove_child(x)
+		b.free()
+		run.dispose()
+	ok(tried >= 10 and fell * 10 >= tried * 9, "會繞到能推下高台的一側：%d / %d" % [fell, tried])
+
+
 ## 每一條精通都真的有改到數值，而且不會動到原始資料
 func masteries() -> void:
 	var raw := var_to_str(Data.SKILLS)
@@ -376,6 +503,52 @@ func unlocks() -> void:
 	r.dispose()
 
 
+## 飾品上限與替換：數值要能完整還原，換下的回到戰利品
+func trinkets() -> void:
+	for id in Data.TRINKETS:
+		var r := Run.new()
+		r.recruit(["fighter"])
+		var u := r.party[0]
+		var had := Run.HERO_FIELDS.map(func(k): return var_to_str(u.get(k)))
+		r._wear(u, id, "")
+		r._take_off(u, id)
+		ok(Run.HERO_FIELDS.map(func(k): return var_to_str(u.get(k))) == had and r.stash == [id], "脫下會完整還原：" + id)
+		r.dispose()
+	var r := Run.new()
+	r.recruit(["fighter"])
+	var u := r.party[0]
+	r.stash = ["heart", "ring", "razor", "belt"]
+	u.hp = 5
+	for k in ["heart", "ring", "razor", "belt"]:
+		r.take_stash(u, k)
+	ok(u.trinkets == ["heart", "ring", "razor"] and r.stash == ["belt"], "最多戴三件")
+	ok(u.hp == 5, "戴飾品不會補血")
+	r.gold = 100
+	r.offers = ["eye"]
+	r.buy_trinket(u, "eye")
+	ok(r.gold == 100 and r.offers == ["eye"], "戴滿又沒選換下哪件，不會扣錢")
+	r.gold = 10
+	r.buy_trinket(u, "eye", "ring")
+	ok(u.trinkets.has("ring") and r.stash == ["belt"], "錢不夠不會先脫掉")
+	r.gold = 100
+	r.buy_trinket(u, "eye", "ring")
+	ok(r.gold == 10 and u.trinkets == ["heart", "razor", "eye"] and r.stash == ["belt", "ring"], "買新的可以換下舊的")
+	u.perks.append("keen") # 流派也給了同一個效果
+	r.take_stash(u, "belt", "razor")
+	ok(u.perk("keen") and u.trinkets == ["heart", "eye", "belt"], "換下飾品不會弄丟流派的效果")
+	Run.save_path = "user://selfcheck.dat"
+	u.trinkets = ["ring", "boots", "belt", "eye", "orb"] # 沒有上限時的舊存檔
+	u.ac += 1
+	r.stash = []
+	var ac := u.ac
+	r.store()
+	var l := Run.restore()
+	ok(l.party[0].trinkets == ["belt", "eye", "orb"] and l.stash == ["ring", "boots"] and l.party[0].ac == ac - 1, "舊存檔超過的退回戰利品")
+	l.dispose()
+	r.dispose()
+	Run.erase()
+
+
 func saves() -> void:
 	Run.save_path = "user://selfcheck.dat"
 	Run.erase()
@@ -427,6 +600,18 @@ func saves() -> void:
 	ok(not FileAccess.file_exists(Run.save_path), "可以刪除存檔")
 
 
+## 戴滿就換掉最便宜的；新的沒有比較貴就不換
+func _dress(run: Run, u: Unit, id: String, how: Callable) -> void:
+	var out := ""
+	if run.is_full(u):
+		for k in u.trinkets:
+			if out == "" or Data.TRINKETS[k].price < Data.TRINKETS[out].price:
+				out = k
+		if Data.TRINKETS[id].price <= Data.TRINKETS[out].price:
+			return
+	how.call(u, id, out)
+
+
 func play(team: Array, id: int) -> int:
 	var run := Run.new()
 	run.rng.seed = id
@@ -456,7 +641,7 @@ func play(team: Array, id: int) -> int:
 			met[k] = true
 		var camp := run.win(contract, feats)
 		for k in run.stash.duplicate():
-			run.take_stash(run.party[run.rng.randi() % 4], k)
+			_dress(run, run.party[run.rng.randi() % 4], k, run.take_stash)
 		if camp:
 			run.take_boon(run.boon_offers[run.rng.randi() % run.boon_offers.size()])
 			for u in run.party:
@@ -467,6 +652,9 @@ func play(team: Array, id: int) -> int:
 					if not deep.is_empty():
 						opts = [deep[run.rng.randi() % deep.size()]]
 				run.upgrade(u, opts[run.rng.randi() % (2 if opts.size() > 1 and opts[0].kind != "stat" else opts.size())].id)
+			if OS.has_environment("GEAR"): # 量平衡用：先把錢花在飾品上
+				for k in run.offers.duplicate():
+					_dress(run, run.party[run.rng.randi() % 4], k, run.buy_trinket)
 			while run.items.heal < 3 and run.gold >= 25:
 				run.buy_item("heal")
 			for i in 8:

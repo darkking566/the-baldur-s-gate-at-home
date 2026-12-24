@@ -5,6 +5,7 @@ extends RefCounted
 const CAMP_EVERY := 3
 const PATH_LEVEL := 2
 const REROLL_PRICE := 20
+const WEAR_MAX := 3 # 每人最多戴幾件飾品
 const SAVE_VERSION := 1
 const HERO_FIELDS := ["title", "lvl", "max_hp", "max_sp", "ac", "hit", "dmg", "init", "save", "speed", "leech",
 	"skills", "weapon_lv", "armor_lv", "trinkets", "perks", "path", "tally", "mastery"]
@@ -239,28 +240,47 @@ func can_wear(u: Unit, id: String) -> bool:
 	return not (Data.TRINKETS[id].has("perk") and u.perk(Data.TRINKETS[id].perk))
 
 
-func _wear(u: Unit, id: String) -> void:
+func is_full(u: Unit) -> bool:
+	return u.trinkets.size() >= WEAR_MAX
+
+
+## 戴滿時換下 out。生命只加上限、不補血，不然反覆穿脫就能免費治療
+func _wear(u: Unit, id: String, out: String) -> void:
+	if is_full(u):
+		_take_off(u, out)
 	var t: Dictionary = Data.TRINKETS[id]
 	u.trinkets.append(id)
 	if t.has("perk"):
 		u.perks.append(t.perk)
 	else:
 		u.set(t.stat, u.get(t.stat) + t.v)
-		if t.stat == "max_hp":
-			u.hp += t.v
 
 
-func buy_trinket(u: Unit, id: String) -> void:
-	if offers.has(id) and can_wear(u, id) and pay(Data.TRINKETS[id].price):
+## 換下來的放回戰利品，可以再給別人
+func _take_off(u: Unit, id: String) -> void:
+	var t: Dictionary = Data.TRINKETS[id]
+	u.trinkets.erase(id)
+	stash.append(id)
+	if t.has("perk"):
+		u.perks.erase(t.perk) # 只拿掉一份，流派或祝福給的同名效果還在
+	else:
+		u.set(t.stat, u.get(t.stat) - t.v)
+		u.hp = mini(u.hp, u.max_hp)
+		u.sp = mini(u.sp, u.max_sp)
+
+
+## 戴滿時要用 out 指定換下哪一件，沒指定就不會成交
+func buy_trinket(u: Unit, id: String, out := "") -> void:
+	if offers.has(id) and can_wear(u, id) and (not is_full(u) or u.trinkets.has(out)) and pay(Data.TRINKETS[id].price):
 		offers.erase(id)
-		_wear(u, id)
+		_wear(u, id, out)
 		u.refill()
 
 
-func take_stash(u: Unit, id: String) -> void:
-	if stash.has(id) and can_wear(u, id):
+func take_stash(u: Unit, id: String, out := "") -> void:
+	if stash.has(id) and can_wear(u, id) and (not is_full(u) or u.trinkets.has(out)):
 		stash.erase(id)
-		_wear(u, id)
+		_wear(u, id, out)
 
 
 func reroll() -> void:
@@ -324,6 +344,8 @@ static func restore() -> Run:
 		for k in u.mastery.keys(): # 改版後不存在的路線就當沒選
 			if not Data.SKILLS.has(k) or not Data.masteries(k).has(u.mastery[k]):
 				u.mastery.erase(k)
+		while u.trinkets.size() > WEAR_MAX: # 舊存檔沒有上限：留最後拿到的，其餘退回戰利品
+			r._take_off(u, u.trinkets[0])
 		u.refill()
 		u.hp = clampi(h.get("hp", u.max_hp), 1, u.max_hp)
 		u.sp = clampi(h.get("sp", u.max_sp), 0, u.max_sp)

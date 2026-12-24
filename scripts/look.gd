@@ -254,6 +254,8 @@ static func unit_text(u: Unit) -> String:
 		t += "\n[color=#ff9f7a]弱點：%s[/color]" % "、".join(weak)
 	if strong:
 		t += "\n[color=#9fd0ff]抗性：%s[/color]" % "、".join(strong)
+	if u.team == 1:
+		t += "\n[color=#d8b25c]%s[/color]：%s" % [Data.WITS[u.wits].name, Data.WITS[u.wits].desc]
 	for k in u.perks:
 		t += "\n[color=#d8b25c]%s[/color]：%s" % [Data.PERKS[k].name, Data.PERKS[k].desc]
 	for k in u.status:

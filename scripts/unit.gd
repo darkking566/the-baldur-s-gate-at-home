@@ -38,6 +38,7 @@ var trinkets: Array = []
 var tally := {"dmg": 0, "heal": 0, "kills": 0, "taken": 0}
 
 var boss := false
+var wits := 2 # 見 Data.WITS
 var affix := ""
 var owner_unit: Unit # 召喚者
 var status := {} # id -> 剩餘回合
@@ -66,6 +67,7 @@ static func make(id: String, from: Dictionary, side: int) -> Unit:
 	u.res = from.get("res", {})
 	u.perks = from.get("perks", []).duplicate()
 	u.boss = from.has("boss")
+	u.wits = from.get("wits", 2)
 	u.skills = from.skills.slice(0, 2) if from.has("paths") else from.skills.duplicate()
 	u.refill()
 	if not bare:

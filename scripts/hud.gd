@@ -667,6 +667,9 @@ func _draw_bar(x: Unit, a: Dictionary) -> void:
 		overlay.draw_rect(Rect2(c.x - w / 2, c.y, minf(w, w * x.temp / x.max_hp), 3), Color("9fd0ff"))
 	if x.boss or x.affix != "":
 		overlay.draw_texture_rect(Look.icon("crown" if x.boss else "star"), Rect2(c.x - w / 2 - 22, c.y - 6, 18, 18), false, Color("ffc04a"))
+	var cmd := battle.told()
+	if cmd and (x == cmd.by or x == cmd.target): # 旗子是指揮官，紅色交叉劍是被圍攻的人
+		overlay.draw_texture_rect(Look.icon("banner" if x == cmd.by else "swords"), Rect2(c.x + w / 2 + 4, c.y - 6, 18, 18), false, Color("ffb347") if x == cmd.by else Color("ff6a55"))
 	var named := _named(x, a)
 	if named:
 		_text(overlay, c + Vector2(0, -7), x.title, 15, Color.WHITE)

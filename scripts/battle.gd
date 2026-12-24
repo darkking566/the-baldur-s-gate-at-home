@@ -20,6 +20,7 @@ var order: Array[Unit] = []
 var surfaces: Array = [] # {id, pos, r, turns, team, node}
 var items := {} # 與整輪共用的道具庫存
 var round_no := 1
+var command := {} # 敵方現在的命令 {id, by, target}，讀取一律走 told()
 var feats := [] # 這場做到的精彩打法，見 Data.FEATS
 var _spree := 0 # 這一招已經擊倒幾個
 var _fallen := false # 有沒有隊友倒下過
@@ -334,6 +335,11 @@ func dice(n: int, sides: int) -> int:
 
 func foes_of(u: Unit) -> Array[Unit]:
 	return units.filter(func(x): return x.team != u.team and x.team != 2 and x.alive())
+
+
+## 還有效的敵方命令；指揮官倒下或暈眩就沒有
+func told() -> Dictionary:
+	return command if command and command.by.alive() and not command.by.has("stun") else {}
 
 
 func others(u: Unit, also: Unit = null) -> Array[Vector3]:
@@ -1173,6 +1179,10 @@ func _fall(x: Unit, by: Unit) -> void:
 		return
 	if x.team != 2:
 		say("　[color=#ff6b57]%s 倒下了！[/color]" % x.title)
+	if command and command.by == x:
+		command = {}
+		say("　[color=#8df0a0]%s倒下，敵人失去指揮！[/color]" % x.title)
+		pop(x, "失去指揮", Color("8df0a0"), true)
 	x.status.clear()
 	x.temp = 0
 	x.refresh_pose()
