@@ -1395,7 +1395,7 @@ func _keys(to: Node) -> void:
 	flow.add_theme_constant_override("h_separation", 18)
 	flow.add_theme_constant_override("v_separation", 8)
 	to.add_child(flow)
-	for k in [["左鍵", "移動或攻擊"], ["右鍵", "取消"], ["1–9", "選技能"], ["空白", "結束回合"], ["WASD", "移動鏡頭"], ["Q E", "旋轉"], ["滾輪", "縮放"], ["F", "看目前鬥士"], ["Esc", "暫停"]]:
+	for k in [["左鍵", "移動或攻擊"], ["右鍵", "取消"], ["1–9", "選技能"], ["空白", "結束回合"], ["T", "AI 託管"], ["WASD", "移動鏡頭"], ["Q E", "旋轉"], ["滾輪", "縮放"], ["F", "看目前鬥士"], ["Esc", "暫停"]]:
 		var h := _hbox(flow, 7)
 		var cap := PanelContainer.new()
 		var st := Look.box(Color("2c2630"), 5, Color("8d7a55"), 5)
