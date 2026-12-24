@@ -1,5 +1,5 @@
 class_name Data
-## 所有數值都在這裡：職業、流派、技能、敵人、道具、飾品、場地規則。調平衡只要改這個檔。
+## 所有數值都在這裡：職業、流派、技能、敵人、道具、裝備、場地規則。調平衡只要改這個檔。
 ##
 ## 技能欄位：
 ## cost "a" 動作 / "b" 附贈動作 / "" 免費；sp 能量；hp_cost 消耗生命；rng 射程（公尺，2.5 以下算近戰）
@@ -133,6 +133,11 @@ const SKILLS := {
 	"meditate": {"name": "調息", "icon": "heart", "cost": "b", "sp": 1, "tgt": "self", "kind": "auto", "heal": true, "n": 2, "d": 6, "cleanse": true, "desc": "恢復生命並清除自己的負面狀態。"},
 	"cyclone": {"name": "旋風腿", "icon": "swirl", "cost": "a", "sp": 1, "tgt": "self", "r": 2.8, "kind": "save", "n": 2, "d": 8, "foes": true, "push": 3.0, "desc": "踢開身邊所有敵人。"},
 	"shadowkick": {"name": "千里踢", "icon": "arrow", "cost": "a", "sp": 1, "weapon": true, "range": 11.0, "strike": true, "fx": ["prone", 1], "ai": 2.0, "desc": "飛身踢向 11 公尺內的敵人，使其倒地。"},
+	# ---- 傳奇裝備附的技能 ----
+	"mirage": {"name": "無面", "icon": "mask", "cost": "", "tgt": "self", "kind": "auto", "fx": ["hidden", 2], "once": true, "ai": 4.0, "desc": "立刻隱身，不花動作。每場一次。"},
+	"starfall": {"name": "墜星", "icon": "comet", "cost": "a", "tgt": "ground", "rng": 16.0, "r": 3.0, "kind": "save", "n": 4, "d": 6, "elem": "fire", "once": true, "desc": "召下一顆流星，敵我都會受傷。每場一次。"},
+	"rewind": {"name": "倒轉", "icon": "sands", "cost": "", "tgt": "self", "kind": "auto", "surge": true, "once": true, "desc": "本回合多一個動作。每場一次。"},
+	"passage": {"name": "穿影", "icon": "portal", "cost": "b", "tgt": "ground", "rng": 8.0, "kind": "auto", "tp": true, "elem": "dark", "desc": "瞬間移動到看得見的位置，不花能量。"},
 	# ---- 敵人與召喚物 ----
 	"bite": {"name": "撲咬", "icon": "fang", "cost": "a", "weapon": true, "fx": ["prone", 1], "ai": 1.0, "desc": "命中後使目標倒地。"},
 	"web": {"name": "蛛網", "icon": "chain", "cost": "a", "sp": 1, "tgt": "foe", "rng": 12.0, "kind": "save", "n": 1, "d": 6, "elem": "poison", "fx": ["rooted", 1], "ai": 4.0, "desc": "定住目標。"},
@@ -168,7 +173,35 @@ const PERKS := {
 	"doom": {"name": "厄運", "desc": "對被詛咒的目標多 1d10 傷害。"},
 	"flow": {"name": "行雲", "desc": "每回合移動 +3。武器命中恢復 2 生命。"},
 	"ironbody": {"name": "金身", "desc": "受到的所有傷害 -2。"},
-	# 飾品
+	# 傳奇裝備
+	"bulwark": {"name": "不動如山", "desc": "藉機攻擊不限次數。"},
+	"duel": {"name": "單挑", "desc": "目標 3 公尺內沒有其他敵人時，重擊範圍多 2 點。"},
+	"debt": {"name": "血債", "desc": "每少一成生命，武器傷害 +1；受到的治療減半。"},
+	"landslide": {"name": "山崩", "desc": "被你推開的敵人落地時，震傷旁邊的敵人 2d6。"},
+	"silent": {"name": "無聲", "desc": "隱身時出手擊倒敵人，會繼續隱身。"},
+	"plague": {"name": "疫病", "desc": "中毒的敵人倒下時，毒會傳給 5 公尺內的敵人。"},
+	"alpha": {"name": "狼王", "desc": "召喚技能一次多叫一隻，上限也多一隻。"},
+	"farshot": {"name": "千里眼", "desc": "遠程傷害隨距離提高，每 4 公尺 +2；目標在 6 公尺內時傷害減半。"},
+	"inferno": {"name": "焚世", "desc": "燃燒的敵人倒下時爆炸，留下火焰，敵我都會受傷。"},
+	"shatter": {"name": "永凍", "desc": "傷害已經緩速的敵人時，使其定身 1 回合。對首領無效。"},
+	"overflow": {"name": "滿溢", "desc": "超出上限的治療變成護盾值，最多 20；滿血的隊友也能治療。"},
+	"judgement": {"name": "審判", "desc": "武器命中時，5 公尺內傷勢最重的隊友恢復傷害的三分之一。"},
+	"soulchain": {"name": "靈魂鎖鏈", "desc": "召喚物在場時，替你承受一半傷害。"},
+	"whisper": {"name": "低語", "desc": "被詛咒的敵人倒下時，詛咒跳到最近的敵人，你恢復 1 點能量。"},
+	"cloudstep": {"name": "踏雲", "desc": "每回合每走 4 公尺，下一次武器傷害多 1d8，最多 3 顆。"},
+	"riposte": {"name": "還擊", "desc": "近戰武器沒打中你時，立刻反擊一次。和藉機攻擊共用次數。"},
+	"titan": {"name": "巨人", "desc": "不會被推開或倒地。"},
+	"glass": {"name": "玻璃", "desc": "造成的傷害多五成，受到的傷害也多五成。"},
+	"miser": {"name": "守財奴", "desc": "每場獎金多兩成五。"},
+	"martyr": {"name": "殉道", "desc": "被敵人打傷時，三分之一的傷害反彈給對方。"},
+	"twin": {"name": "雙子", "desc": "每回合多一個附贈動作。"},
+	"bandolier": {"name": "快手", "desc": "每回合第一個道具不花動作。"},
+	"firebrand": {"name": "盜火", "desc": "物理武器攻擊變成火焰傷害，命中時點燃目標腳下。"},
+	# 裝備的特效詞條
+	"coat_fire": {"name": "耐火", "desc": "受到的火焰傷害減半。"},
+	"coat_cold": {"name": "耐寒", "desc": "受到的冰霜傷害減半。"},
+	"coat_poison": {"name": "抗毒", "desc": "受到的毒素傷害減半。"},
+	"coat_dark": {"name": "驅邪", "desc": "受到的黑暗傷害減半。"},
 	"phoenix": {"name": "浴火重生", "desc": "每場第一次倒下時，以四成生命站起來。"},
 	"thorns": {"name": "荊棘", "desc": "被近戰命中時，攻擊者受到 5 點傷害。"},
 	"ember": {"name": "火焰附魔", "desc": "武器命中使目標燃燒 2 回合。"},
@@ -332,29 +365,86 @@ const ITEMS := {
 	"scroll": {"name": "護盾卷軸", "icon": "scroll", "price": 40, "cost": "b", "tgt": "self", "r": 6.0, "kind": "auto", "allies": true, "temp": 10, "elem": "holy", "ai": 2.0, "desc": "周圍所有隊友獲得護盾值。"},
 }
 
-## tier 越高越晚出現；有 perk 的會改變打法
-const TRINKETS := {
-	"boots": {"name": "疾行靴", "icon": "boot", "price": 60, "tier": 1, "stat": "speed", "v": 3.0, "desc": "移動 +3 公尺"},
-	"belt": {"name": "巨力腰帶", "icon": "fist", "price": 90, "tier": 1, "stat": "dmg", "v": 2, "desc": "傷害 +2"},
-	"ring": {"name": "守護戒指", "icon": "shield", "price": 80, "tier": 1, "stat": "ac", "v": 1, "desc": "防禦 +1"},
-	"eye": {"name": "鷹眼墜飾", "icon": "target", "price": 90, "tier": 1, "stat": "hit", "v": 2, "desc": "命中 +2"},
-	"fang": {"name": "吸血獠牙", "icon": "fang", "price": 100, "tier": 1, "stat": "leech", "v": 3, "desc": "武器命中時恢復 3 生命"},
-	"horn": {"name": "先鋒號角", "icon": "banner", "price": 50, "tier": 1, "stat": "init", "v": 5, "desc": "先攻 +5"},
-	"heart": {"name": "巨人之心", "icon": "heart", "price": 80, "tier": 1, "stat": "max_hp", "v": 14, "desc": "最大生命 +14"},
-	"orb": {"name": "奧術寶珠", "icon": "star", "price": 80, "tier": 1, "stat": "max_sp", "v": 2, "desc": "最大能量 +2"},
-	"emberblade": {"name": "餘燼油", "icon": "fire", "price": 110, "tier": 2, "perk": "ember"},
-	"frostblade": {"name": "霜紋石", "icon": "snow", "price": 100, "tier": 2, "perk": "frost"},
-	"thornmail": {"name": "荊棘甲片", "icon": "burst", "price": 100, "tier": 2, "perk": "thorns"},
-	"satchel": {"name": "藥師腰包", "icon": "potion", "price": 90, "tier": 2, "perk": "alchemist"},
-	"banner": {"name": "先登戰旗", "icon": "banner", "price": 130, "tier": 2, "perk": "firstmover"},
-	"slayer": {"name": "屠巨者徽記", "icon": "skull", "price": 120, "tier": 2, "perk": "giantbane"},
-	"soulgem": {"name": "噬魂寶石", "icon": "drop", "price": 130, "tier": 2, "perk": "soulfeast"},
-	"scythe": {"name": "收割者之鐮", "icon": "moon", "price": 180, "tier": 3, "perk": "reaper"},
-	"feather": {"name": "不死鳥之羽", "icon": "fire", "price": 170, "tier": 3, "perk": "phoenix"},
-	"razor": {"name": "銳鋒磨石", "icon": "sword", "price": 160, "tier": 3, "perk": "keen"},
-	"venomsac": {"name": "淬毒囊", "icon": "venom", "price": 120, "tier": 1, "perk": "toxic", "need": "venom"},
-	"ram": {"name": "攻城槌", "icon": "hammer", "price": 110, "tier": 1, "perk": "crusher", "need": "ram"},
-	"ironskin": {"name": "金剛符", "icon": "dome", "price": 170, "tier": 3, "perk": "ironbody", "need": "iron"},
+## 裝備種類。worn 是身上的欄位順序，戒指有兩格；stats 是可能出現的數值詞條，perks 是稀有裝的特效詞條
+const WORN := {"head": "頭盔", "chest": "胸甲", "belt": "腰帶", "feet": "鞋子", "hands": "手套", "weapon": "武器", "ring1": "戒指", "ring2": "戒指", "neck": "項鍊"}
+const SLOTS := {
+	"head": {"name": "頭盔", "icon": "helm", "stats": ["max_hp", "save", "hit", "init", "max_sp"], "perks": ["soulfeast", "coat_dark", "firstmover"]},
+	"chest": {"name": "胸甲", "icon": "plate", "stats": ["ac", "max_hp", "start_temp", "save"], "perks": ["thorns", "coat_fire", "coat_cold", "ironbody"]},
+	"belt": {"name": "腰帶", "icon": "belt", "stats": ["max_hp", "shove_far", "start_temp", "dmg"], "perks": ["alchemist", "coat_poison", "crusher"]},
+	"feet": {"name": "戰靴", "icon": "boot", "stats": ["speed", "init", "ac"], "perks": ["flow", "coat_fire", "coat_cold"]},
+	"hands": {"name": "手套", "icon": "glove", "stats": ["hit", "crit", "leech", "shove_far", "dmg"], "perks": ["ember", "frost", "toxic", "keen"]},
+	"weapon": {"name": "武器", "icon": "sword", "stats": ["dmg", "hit", "crit", "leech"], "perks": ["ember", "frost", "toxic", "keen", "giantbane"]},
+	"ring": {"name": "戒指", "icon": "ring", "stats": ["hit", "dmg", "ac", "save", "max_sp", "leech", "crit"], "perks": ["reaper", "giantbane", "bloodied", "opener"]},
+	"neck": {"name": "項鍊", "icon": "amulet", "stats": ["max_sp", "cure", "area", "save", "max_hp"], "perks": ["phoenix", "soulfeast", "opener"]},
+}
+const WEAPON_NAME := {"fighter": "長劍", "barbarian": "戰斧", "rogue": "匕首", "ranger": "長弓", "wizard": "法杖", "cleric": "戰錘", "warlock": "魔典", "monk": "拳套"}
+
+## 數值詞條：t 由 T1（最強）排到最弱，每級是數值範圍，級與級不能重疊，因為級別是由數值反查的
+const STATS := {
+	"dmg": {"name": "傷害", "word": "鋒利", "t": [[4, 4], [3, 3], [2, 2], [1, 1]]},
+	"hit": {"name": "命中", "word": "精準", "t": [[3, 3], [2, 2], [1, 1]]},
+	"ac": {"name": "防禦", "word": "堅固", "t": [[3, 3], [2, 2], [1, 1]]},
+	"max_hp": {"name": "最大生命", "word": "強健", "t": [[17, 20], [13, 16], [9, 12], [6, 8], [3, 5]]},
+	"max_sp": {"name": "最大能量", "word": "奧祕", "t": [[3, 3], [2, 2], [1, 1]]},
+	"save": {"name": "豁免", "word": "虔誠", "t": [[4, 4], [3, 3], [2, 2], [1, 1]]},
+	"init": {"name": "先攻", "word": "迅捷", "t": [[6, 7], [4, 5], [2, 3]]},
+	"speed": {"name": "移動", "word": "輕盈", "t": [[3, 3], [2, 2], [1, 1]]},
+	"leech": {"name": "命中吸血", "word": "嗜血", "t": [[3, 3], [2, 2], [1, 1]]},
+	"crit": {"name": "重擊傷害", "word": "致命", "t": [[15, 18], [12, 14], [9, 11], [6, 8], [3, 5]]},
+	"start_temp": {"name": "開場護盾", "word": "守護", "t": [[15, 18], [12, 14], [9, 11], [6, 8], [3, 5]]},
+	"shove_far": {"name": "推開距離", "word": "沉重", "t": [[3, 3], [2, 2], [1, 1]]},
+	"cure": {"name": "治療量", "word": "慈悲", "t": [[10, 12], [8, 9], [6, 7], [4, 5], [2, 3]]},
+	"area": {"name": "技能半徑", "word": "遼闊", "t": [[0.8, 1.0], [0.6, 0.7], [0.4, 0.5], [0.2, 0.3]]},
+	"reach": {"name": "遠程射程", "word": "遠望", "t": [[5, 6], [3, 4], [1, 2]]},
+}
+const T1_ROUND := 12 # 打贏幾場後才會出 T1；中間各級平均分布在這之前
+const RARES := [
+	{"name": "普通", "color": Color("c9c2b4"), "price": 30, "stats": 1},
+	{"name": "魔法", "color": Color("6fb7f0"), "price": 60, "stats": 2},
+	{"name": "稀有", "color": Color("f2d04e"), "price": 110, "stats": 2}, # 再加一條特效
+	{"name": "傳奇", "color": Color("ff9440"), "price": 150, "stats": 1}, # 再加獨特效果
+]
+## 這些特效詞條要先解鎖才會出現
+const GATED := {"toxic": {"need": "venom"}, "crusher": {"need": "ram"}, "ironbody": {"need": "iron"}}
+
+## 傳奇裝備：改變打法，數值不一定贏過稀有。perk 或 skill 二選一；cls 限定職業，path 是它配合的流派；mods 是固定附帶的數值
+const LEGENDS := {
+	"bulwark": {"name": "不動壁壘", "slot": "chest", "cls": "fighter", "path": "guardian", "perk": "bulwark"},
+	"duel": {"name": "決鬥者之約", "slot": "weapon", "cls": "fighter", "path": "duelist", "perk": "duel"},
+	"debt": {"name": "血債", "slot": "weapon", "cls": "barbarian", "path": "berserker", "perk": "debt"},
+	"landslide": {"name": "山崩戰靴", "slot": "feet", "cls": "barbarian", "path": "earthshaker", "perk": "landslide", "mods": {"shove_far": 2}},
+	"silent": {"name": "無聲", "slot": "weapon", "cls": "rogue", "path": "assassin", "perk": "silent"},
+	"plague": {"name": "疫病之手", "slot": "hands", "cls": "rogue", "path": "poisoner", "perk": "plague"},
+	"alpha": {"name": "狼王項圈", "slot": "neck", "cls": "ranger", "path": "beastmaster", "perk": "alpha"},
+	"farshot": {"name": "千里眼", "slot": "weapon", "cls": "ranger", "path": "sharpshooter", "perk": "farshot", "mods": {"reach": 4}},
+	"inferno": {"name": "焚世", "slot": "weapon", "cls": "wizard", "path": "pyromancer", "perk": "inferno"},
+	"shatter": {"name": "永凍之冠", "slot": "head", "cls": "wizard", "path": "cryomancer", "perk": "shatter"},
+	"overflow": {"name": "聖者之淚", "slot": "neck", "cls": "cleric", "path": "light", "perk": "overflow"},
+	"judgement": {"name": "審判之槌", "slot": "weapon", "cls": "cleric", "path": "war", "perk": "judgement"},
+	"soulchain": {"name": "靈魂鎖鏈", "slot": "belt", "cls": "warlock", "path": "summoner", "perk": "soulchain"},
+	"whisper": {"name": "低語之書", "slot": "weapon", "cls": "warlock", "path": "voidcaller", "perk": "whisper"},
+	"cloudstep": {"name": "踏雲履", "slot": "feet", "cls": "monk", "path": "windwalker", "perk": "cloudstep"},
+	"riposte": {"name": "金剛拳套", "slot": "weapon", "cls": "monk", "path": "ironmonk", "perk": "riposte"},
+	"mask": {"name": "無面者", "slot": "head", "skill": "mirage"},
+	"martyr": {"name": "殉道者胸甲", "slot": "chest", "perk": "martyr", "mods": {"ac": -1}},
+	"titan": {"name": "巨人腰帶", "slot": "belt", "perk": "titan", "mods": {"max_hp": 16, "speed": -3}},
+	"bandolier": {"name": "煉金師掛帶", "slot": "belt", "perk": "bandolier"},
+	"passage": {"name": "穿影靴", "slot": "feet", "skill": "passage", "mods": {"speed": -2}},
+	"firebrand": {"name": "盜火者", "slot": "hands", "perk": "firebrand"},
+	"comet": {"name": "墜星指環", "slot": "ring", "skill": "starfall"},
+	"glass": {"name": "玻璃指環", "slot": "ring", "perk": "glass"},
+	"miser": {"name": "守財奴之戒", "slot": "ring", "perk": "miser", "mods": {"max_hp": -5}},
+	"twin": {"name": "雙子指環", "slot": "ring", "perk": "twin", "mods": {"max_sp": -2}},
+	"rewind": {"name": "時之沙", "slot": "neck", "skill": "rewind"},
+}
+
+## 改版前的飾品對應到哪種裝備，只有讀舊存檔時用
+const OLD_TRINKETS := {
+	"boots": ["feet", "speed", 3.0], "belt": ["belt", "dmg", 2], "ring": ["ring", "ac", 1], "eye": ["neck", "hit", 2], "fang": ["ring", "leech", 3],
+	"horn": ["head", "init", 5], "heart": ["neck", "max_hp", 14], "orb": ["neck", "max_sp", 2],
+	"emberblade": ["hands", "ember"], "frostblade": ["hands", "frost"], "thornmail": ["chest", "thorns"], "satchel": ["belt", "alchemist"],
+	"banner": ["head", "firstmover"], "slayer": ["ring", "giantbane"], "soulgem": ["neck", "soulfeast"], "scythe": ["ring", "reaper"],
+	"feather": ["neck", "phoenix"], "razor": ["hands", "keen"], "venomsac": ["hands", "toxic"], "ram": ["belt", "crusher"], "ironskin": ["chest", "ironbody"],
 }
 
 ## 打贏首領後三選一，全隊生效。有 stat 的可以重複拿；都沒有的在 Run.win 生效
@@ -386,10 +476,10 @@ const BOONS := {
 ## 局外解鎖：達成一次就永久開放，只給新選項，不加數值。條件在 Run.goals，內容靠上面各表的 need 對應。
 const UNLOCKS := {
 	"start": {"name": "初嘗勝果", "icon": "crown", "goal": "打贏一場首領戰", "gift": "選隊伍時，每名鬥士可以改用另一套起手技能"},
-	"venom": {"name": "滿場喝采", "icon": "coin", "goal": "同一場拿到四種觀眾打賞", "gift": "飾品「淬毒囊」：武器命中使目標中毒"},
-	"ram": {"name": "就地取材", "icon": "bomb", "goal": "在首領戰拿到「借刀殺人」打賞", "gift": "飾品「攻城槌」：推人撞上障礙會造成傷害"},
+	"venom": {"name": "滿場喝采", "icon": "coin", "goal": "同一場拿到四種觀眾打賞", "gift": "裝備詞條「淬毒」：武器命中使目標中毒"},
+	"ram": {"name": "就地取材", "icon": "bomb", "goal": "在首領戰拿到「借刀殺人」打賞", "gift": "裝備詞條「撞擊」：推人撞上障礙會造成傷害"},
 	"blood": {"name": "以血還血", "icon": "fang", "goal": "隊伍裡沒有牧師，打贏一場首領戰", "gift": "祝福「嗜血盛宴」：全隊武器命中恢復生命"},
-	"iron": {"name": "百戰不倒", "icon": "shield", "goal": "打贏第 9 場或更後面的首領戰", "gift": "飾品「金剛符」：受到的所有傷害 -2"},
+	"iron": {"name": "百戰不倒", "icon": "shield", "goal": "打贏第 9 場或更後面的首領戰", "gift": "裝備詞條「金身」：受到的所有傷害 -2"},
 }
 
 const MODS := {
@@ -399,7 +489,7 @@ const MODS := {
 	"swamp": {"name": "毒沼賽", "icon": "cloud", "desc": "場上飄著毒霧，每兩回合再生。", "gold": 1.25},
 	"fog": {"name": "濃霧賽", "icon": "swirl", "desc": "所有遠程射程上限 9 公尺。", "gold": 1.15},
 	"bloodmoon": {"name": "血月賽", "icon": "moon", "desc": "敵人傷害 +2、生命多兩成。", "gold": 1.5},
-	"elite": {"name": "精英賽", "icon": "crown", "desc": "出現兩名精英敵人，打贏可得一件飾品。", "gold": 1.2, "prize": true},
+	"elite": {"name": "精英賽", "icon": "crown", "desc": "出現兩名精英敵人，打贏多得一件裝備。", "gold": 1.2, "prize": true},
 	"horde": {"name": "蜂擁賽", "icon": "skull", "desc": "敵人更多，但每個生命較少。", "gold": 1.35},
 	"boss": {"name": "首領戰", "icon": "horns", "desc": "首領半血後會狂暴，每回合多一個動作。", "gold": 1.6},
 }
@@ -450,6 +540,14 @@ static func resolve(u: Unit, raw: Dictionary, id := "") -> Dictionary:
 		s.n += u.lvl / 2
 	if u.mastery.has(id):
 		_master(s, u.mastery[id])
+	if s.has("weapon") and s.elem == "phys" and u.perk("firebrand"):
+		s.elem = "fire"
+	if s.push > 0:
+		s.push += u.shove_far
+	if s.r > 0:
+		s.r += u.area
+	if s.rng > 2.5:
+		s.rng += u.reach
 	return s
 
 
@@ -515,9 +613,62 @@ static func boon_desc(id: String) -> String:
 	return PERKS[b.perk].desc if b.has("perk") else b.desc
 
 
-static func trinket_desc(id: String) -> String:
-	var t: Dictionary = TRINKETS[id]
-	return PERKS[t.perk].desc if t.has("perk") else t.desc
+## 一件裝備：{slot, rare, mods 數值詞條, perk 特效, legend 傳奇代號, cls 限定職業}，沒有的欄位是空字串
+static func gear_name(g: Dictionary) -> String:
+	if g.legend:
+		return LEGENDS[g.legend].name
+	return "%s%s%s" % [STATS[g.mods.keys()[0]].word if g.rare > 0 and g.mods else "", PERKS[g.perk].name if g.perk else "", WEAPON_NAME[g.cls] if g.slot == "weapon" else SLOTS[g.slot].name]
+
+
+static func gear_icon(g: Dictionary) -> String:
+	return {"fighter": "sword", "barbarian": "axe", "rogue": "daggers", "ranger": "arrow", "wizard": "star", "cleric": "hammer", "warlock": "book", "monk": "fist"}[g.cls] if g.slot == "weapon" else SLOTS[g.slot].icon
+
+
+## 這條詞條是第幾級，1 最強；傳奇自帶的固定數值不分級，回傳 0
+static func tier(g: Dictionary, k: String) -> int:
+	if g.legend and LEGENDS[g.legend].get("mods", {}).has(k):
+		return 0
+	var t: Array = STATS[k].t
+	for i in t.size():
+		if g.mods[k] >= t[i][0] - 0.001:
+			return i + 1
+	return t.size()
+
+
+## 這個場次每一級的出現權重：最弱的一開始就有，越強越晚開放也越少見
+static func tier_odds(k: String, round_no: int) -> Array:
+	return range(STATS[k].t.size()).map(func(i): return i + 1 if round_no >= tier_round(k, i + 1) else 0)
+
+
+## 打贏幾場後才開放這一級
+static func tier_round(k: String, t: int) -> int:
+	var n: int = STATS[k].t.size()
+	return ceili(float(T1_ROUND * (n - t)) / (n - 1))
+
+
+static func mods_text(g: Dictionary, only := []) -> String:
+	return "、".join((only if only else g.mods.keys()).map(func(k):
+		var t := tier(g, k)
+		return "%s%s %s%s" % ["T%d " % t if t else "", STATS[k].name, "+" if g.mods[k] > 0 else "", str(g.mods[k])]))
+
+
+## 特效或附帶技能的說明，沒有就是空字串
+static func gear_effect(g: Dictionary) -> String:
+	if g.legend and LEGENDS[g.legend].has("skill"):
+		var s: Dictionary = SKILLS[LEGENDS[g.legend].skill]
+		return "附帶技能「%s」：%s" % [s.name, s.desc]
+	return perk_text(g.perk) if g.perk else ""
+
+
+static func gear_price(g: Dictionary) -> int:
+	return RARES[g.rare].price
+
+
+## 存檔裡的裝備是不是這一版認得的
+static func gear_ok(g) -> bool:
+	return g is Dictionary and g.has_all(["slot", "rare", "mods", "perk", "legend", "cls"]) and SLOTS.has(g.slot) \
+		and g.rare in [0, 1, 2, 3] and g.mods is Dictionary and STATS.has_all(g.mods.keys()) and (g.perk == "" or PERKS.has(g.perk)) \
+		and (g.legend == "" or LEGENDS.has(g.legend)) and (g.cls == "" or CLASSES.has(g.cls)) and (g.slot != "weapon" or g.cls != "")
 
 
 static func gold_for(round_no: int) -> int:

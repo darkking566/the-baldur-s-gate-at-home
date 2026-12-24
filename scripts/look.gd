@@ -259,7 +259,7 @@ static func unit_text(u: Unit) -> String:
 		var way: Dictionary = Data.STYLES.get(Data.ENEMIES[u.cls].get("style", ""), {})
 		if way:
 			t += "\n[color=#d8b25c]%s[/color]：%s" % [way.name, way.desc]
-	for k in u.perks:
+	for k in u.traits():
 		t += "\n[color=#d8b25c]%s[/color]：%s" % [Data.PERKS[k].name, Data.PERKS[k].desc]
 	for k in u.status:
 		var st: Dictionary = Data.STATUS[k]

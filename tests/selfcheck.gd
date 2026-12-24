@@ -30,7 +30,8 @@ func _run() -> void:
 		autoplay()
 		masteries()
 		unlocks()
-		trinkets()
+		gear()
+		legends()
 		saves()
 	Unit.bare = true
 	var teams := [["fighter", "cleric", "wizard", "ranger"], ["barbarian", "rogue", "cleric", "warlock"],
@@ -661,10 +662,10 @@ func unlocks() -> void:
 	var gated := []
 	for k in Data.UNLOCKS:
 		ok(ResourceLoader.exists("res://icons/%s.svg" % Data.UNLOCKS[k].icon), "解鎖圖示存在：" + k)
-	for x in Data.TRINKETS.values() + Data.BOONS.values():
+	for x in Data.GATED.values() + Data.BOONS.values():
 		if x.has("need"):
 			gated.append(x.need)
-			ok(ResourceLoader.exists("res://icons/%s.svg" % x.icon), "獎勵圖示存在：" + x.name)
+			ok(not x.has("icon") or ResourceLoader.exists("res://icons/%s.svg" % x.icon), "獎勵圖示存在：" + x.need)
 	gated.sort()
 	ok(gated == ["blood", "iron", "ram", "venom"], "每個目標都有對應的獎勵")
 	for id in Data.CLASSES:
@@ -687,15 +688,15 @@ func unlocks() -> void:
 	r.rng.seed = 1
 	for i in 200:
 		r._roll_boons()
-		ok((r._roll_trinkets(4) + r.boon_offers).all(func(k): return not k in ["venomsac", "ram", "ironskin", "bloodfeast"]), "沒解鎖就抽不到")
+		ok((range(4).map(func(_i): return r.roll_gear(2).perk) + r.boon_offers).all(func(k): return not k in ["toxic", "crusher", "ironbody", "bloodfeast"]), "沒解鎖就抽不到")
 	Settings.unlock(["blood", "iron"])
 	ok(r.goals(boss, []) == ["start"], "達成過的不再通知")
 	var seen := {}
 	for i in 200:
 		r._roll_boons()
-		for k in r._roll_trinkets(4) + r.boon_offers:
+		for k in range(4).map(func(_i): return r.roll_gear(2).perk) + r.boon_offers:
 			seen[k] = true
-	ok(seen.has("bloodfeast") and seen.has("ironskin") and not seen.has("ram"), "解鎖後才抽得到")
+	ok(seen.has("bloodfeast") and seen.has("ironbody") and not seen.has("crusher"), "解鎖後才抽得到")
 	Settings.unlocked = []
 	Settings.fetch()
 	ok(Settings.unlocked == ["blood", "iron"], "解鎖會保存")
@@ -704,50 +705,363 @@ func unlocks() -> void:
 	r.dispose()
 
 
-## 飾品上限與替換：數值要能完整還原，換下的回到戰利品
-func trinkets() -> void:
-	for id in Data.TRINKETS:
-		var r := Run.new()
-		r.recruit(["fighter"])
-		var u := r.party[0]
-		var had := Run.HERO_FIELDS.map(func(k): return var_to_str(u.get(k)))
-		r._wear(u, id, "")
-		r._take_off(u, id)
-		ok(Run.HERO_FIELDS.map(func(k): return var_to_str(u.get(k))) == had and r.stash == [id], "脫下會完整還原：" + id)
-		r.dispose()
+func _gear(slot: String, mods := {}, perk := "", rare := 1, cls := "") -> Dictionary:
+	return {"slot": slot, "rare": rare, "mods": mods, "perk": perk, "legend": "", "cls": cls}
+
+
+func _legend(id: String) -> Dictionary:
+	var l: Dictionary = Data.LEGENDS[id]
+	return {"slot": l.slot, "rare": 3, "mods": l.get("mods", {}).duplicate(), "perk": l.get("perk", ""), "legend": id, "cls": l.get("cls", "")}
+
+
+## 裝備：抽取、穿脫、買賣、存檔
+func gear() -> void:
+	for id in Data.LEGENDS:
+		var l: Dictionary = Data.LEGENDS[id]
+		ok(Data.SLOTS.has(l.slot) and (l.has("perk") != l.has("skill")) and Data.PERKS.has(l.get("perk", "keen")) and Data.SKILLS.has(l.get("skill", "double")), "傳奇資料完整：" + id)
+		ok(l.slot != "weapon" or l.has("cls"), "武器要限定職業：" + id)
+		ok(not l.has("path") or Data.CLASSES[l.cls].paths.has(l.path), "流派核心對得到流派：" + id)
+	for c in Data.CLASSES:
+		for p in Data.CLASSES[c].paths:
+			ok(Data.LEGENDS.values().any(func(l): return l.get("path") == p), "每個流派都有核心裝：" + p)
+	for k in Data.SLOTS:
+		ok(ResourceLoader.exists("res://icons/%s.svg" % Data.SLOTS[k].icon) and Data.STATS.has_all(Data.SLOTS[k].stats) and Data.PERKS.has_all(Data.SLOTS[k].perks), "欄位資料完整：" + k)
+	for k in Data.STATS:
+		var t: Array = Data.STATS[k].t
+		for i in t.size():
+			ok(t[i][0] <= t[i][1] and (i == 0 or t[i][1] < t[i - 1][0]), "T1 最強且級別不重疊：" + k)
+			for v in t[i]:
+				ok(Data.tier(_gear("ring", {k: v}), k) == i + 1, "由數值查得到級別：%s %s" % [k, v])
+		var early := Data.tier_odds(k, 0)
+		ok(early[-1] > 0 and early.count(0) == t.size() - 1, "一開始只出最弱的一級：" + k)
+		ok(Data.tier_odds(k, Data.T1_ROUND - 1)[0] == 0 and Data.tier_odds(k, Data.T1_ROUND).min() > 0, "後期才出 T1：" + k)
+	ok(Data.mods_text(_gear("ring", {"dmg": 4, "hit": 1})) == "T1 傷害 +4、T3 命中 +1", "畫面寫得出級別")
+	ok(Data.mods_text(_legend("martyr")) == "防禦 -1", "傳奇固定數值不分級")
 	var r := Run.new()
-	r.recruit(["fighter"])
+	r.rng.seed = 5
+	r.recruit(["fighter", "ranger", "wizard", "monk"])
+	var count := [0, 0, 0, 0]
+	for i in 600:
+		r.round_no = i % 20
+		var g := r.roll_gear()
+		count[g.rare] += 1
+		ok(Data.gear_ok(g) and Data.gear_name(g) != "", "抽到的裝備合法")
+		ok(g.cls == "" or r.party.any(func(u): return u.cls == g.cls), "不會掉隊伍用不到的裝備")
+		if g.legend == "":
+			ok(g.mods.size() == Data.RARES[g.rare].stats and (g.perk != "") == (g.rare == 2), "詞條數量符合稀有度")
+		for k in g.mods:
+			var tier := Data.tier(g, k)
+			ok(tier == 0 or Data.tier_odds(k, r.round_no)[tier - 1] > 0, "不會提早出高級詞條")
+		var u: Unit = r.party.filter(func(x): return r.can_wear(x, g))[0]
+		var had := Run.HERO_FIELDS.map(func(k): return var_to_str(u.get(k)))
+		r.stash = [g]
+		r.wear(u, g)
+		ok(u.gear.values() == [g] and r.stash.is_empty(), "穿得上")
+		r.take_off(u, u.gear.keys()[0])
+		ok(Run.HERO_FIELDS.map(func(k): return var_to_str(u.get(k))) == had and r.stash == [g], "脫下會完整還原")
+	ok(count.min() > 20, "四種稀有度都會出現：%s" % [count])
+	for i in 100:
+		ok(r.roll_gear(2).rare >= 2, "首領戰保底稀有")
+	r.stash = Data.LEGENDS.keys().map(_legend)
+	for i in 100:
+		ok(r.roll_gear().legend == "", "已經有的傳奇不會再出")
 	var u := r.party[0]
-	r.stash = ["heart", "ring", "razor", "belt"]
+	r.stash = [_gear("ring", {"ac": 1}), _gear("ring", {"dmg": 1}), _gear("ring", {"max_hp": 9}), _gear("weapon", {"dmg": 1}, "", 1, "monk")]
+	var bag: Array = r.stash.duplicate()
 	u.hp = 5
-	for k in ["heart", "ring", "razor", "belt"]:
-		r.take_stash(u, k)
-	ok(u.trinkets == ["heart", "ring", "razor"] and r.stash == ["belt"], "最多戴三件")
-	ok(u.hp == 5, "戴飾品不會補血")
-	r.gold = 100
-	r.offers = ["eye"]
-	r.buy_trinket(u, "eye")
-	ok(r.gold == 100 and r.offers == ["eye"], "戴滿又沒選換下哪件，不會扣錢")
-	r.gold = 10
-	r.buy_trinket(u, "eye", "ring")
-	ok(u.trinkets.has("ring") and r.stash == ["belt"], "錢不夠不會先脫掉")
-	r.gold = 100
-	r.buy_trinket(u, "eye", "ring")
-	ok(r.gold == 10 and u.trinkets == ["heart", "razor", "eye"] and r.stash == ["belt", "ring"], "買新的可以換下舊的")
+	for g in bag:
+		r.wear(u, g)
+	ok(u.gear.ring1 == bag[2] and u.gear.ring2 == bag[1] and u.gear.size() == 2 and r.stash.has(bag[0]) and r.stash.has(bag[3]), "戒指兩格，武器只有本職業能用")
+	ok(u.hp == 5, "穿裝備不會補血")
+	r.wear(u, bag[0], "ring2")
+	ok(u.gear.ring2 == bag[0] and u.gear.ring1 == bag[2], "可以指定換哪一只戒指")
+	r.wear(u, bag[1], "head")
+	ok(not u.gear.has("head"), "不能戴錯地方")
+	r.gold = 59
+	r.offers = [_gear("head", {"hit": 1, "save": 1})]
+	var hat: Dictionary = r.offers[0]
+	r.buy_gear(u, hat)
+	ok(r.gold == 59 and r.offers.size() == 1, "錢不夠不能買")
+	r.gold = 60
+	r.buy_gear(u, hat)
+	ok(r.gold == 0 and r.offers.is_empty() and u.gear.head == hat, "買到就穿上")
+	r.take_off(u, "head")
+	r.sell(hat)
+	ok(r.gold == 15 and not r.stash.has(hat), "可以賣掉")
+	r.sell(hat)
+	ok(r.gold == 15, "不能重複賣")
+	_forge(r, u)
 	u.perks.append("keen") # 流派也給了同一個效果
-	r.take_stash(u, "belt", "razor")
-	ok(u.perk("keen") and u.trinkets == ["heart", "eye", "belt"], "換下飾品不會弄丟流派的效果")
-	Run.save_path = "user://selfcheck.dat"
-	u.trinkets = ["ring", "boots", "belt", "eye", "orb"] # 沒有上限時的舊存檔
+	var glove := _gear("hands", {}, "keen", 2)
+	r.stash = [glove]
+	r.wear(u, glove)
+	r.take_off(u, "hands")
+	ok(u.perk("keen"), "脫下不會弄丟流派的效果")
+	var orb := _legend("rewind")
+	r.stash = [orb]
+	r.wear(u, orb)
+	ok(u.arts().has("rewind") and not u.skills.has("rewind"), "傳奇附帶技能")
+	r.dispose()
+	# 舊存檔的飾品
+	Run.save_path = "user://selfcheck_gear.dat"
+	r = Run.new()
+	r.recruit(["fighter"])
+	u = r.party[0]
 	u.ac += 1
-	r.stash = []
-	var ac := u.ac
+	u.max_hp += 14
+	u.max_sp += 2
+	u.perks.append("keen")
 	r.store()
+	var f := FileAccess.open(Run.save_path, FileAccess.READ)
+	var data: Dictionary = f.get_var()
+	f.close()
+	data.heroes[0].erase("gear")
+	data.heroes[0].trinkets = ["ring", "heart", "orb", "razor"]
+	data.stash = ["horn", "scythe"]
+	data.offers = ["eye"]
+	f = FileAccess.open(Run.save_path, FileAccess.WRITE)
+	f.store_var(data)
+	f.close()
 	var l := Run.restore()
-	ok(l.party[0].trinkets == ["belt", "eye", "orb"] and l.stash == ["ring", "boots"] and l.party[0].ac == ac - 1, "舊存檔超過的退回戰利品")
-	l.dispose()
+	ok(l != null, "舊存檔讀得出來")
+	if l:
+		var x := l.party[0]
+		ok(x.gear.keys() == ["ring1", "neck", "hands"] and x.ac == 17 and x.max_hp == 46 and x.max_sp == 4 and x.perks == ["keen"], "舊飾品換成裝備，數值不變")
+		ok(l.stash.size() == 3 and l.stash.all(Data.gear_ok) and l.offers.is_empty(), "裝不下的放背包")
+		l.dispose()
 	r.dispose()
 	Run.erase()
+
+
+## 每件傳奇的效果都真的有用
+## 鐵匠改裝
+func _forge(r: Run, u: Unit) -> void:
+	var kept := r.round_no
+	var all := func(): return Run.HERO_FIELDS.map(func(k): return u.get(k) if k != "gear" else null)
+	r.stash = []
+	r.round_no = 0
+	r.gold = 10000
+	var bare: Array = all.call()
+	var a := _gear("belt", {"max_hp": 4, "dmg": 1}, "alchemist", 2)
+	var twin: Dictionary = a.duplicate(true)
+	r.stash = [twin, a]
+	r.wear(u, a)
+	ok(r.stash.size() == 1 and is_same(r.stash[0], twin), "兩件一樣的裝備不會拿錯")
+	ok(not r.work(a, "dmg", true) and r.gold == 10000 and not a.has("fix"), "還沒開放的級別不能升，也不扣錢")
+	r.round_no = 12
+	var hp := u.max_hp
+	ok(r.work(a, "max_hp", true) and Data.tier(a, "max_hp") == 4 and a.mods.dmg == 1 and r.gold == 9950, "升一級並扣錢")
+	ok(u.max_hp == hp - 4 + a.mods.max_hp and u.hp == u.max_hp and twin.mods.max_hp == 4, "身上的數值跟著變，另一件不受影響")
+	ok(not r.work(a, "dmg", true) and not r.work(a, "perk", false), "選定後不能改別條")
+	ok(Run.work_price(a, true) == 90 and Run.work_price(a, false) == 50, "越改越貴")
+	for i in 20:
+		var old: String = a.fix
+		ok(r.work(a, old, false) and not a.mods.has(old) and a.mods.keys()[0] == a.fix and a.mods.size() == 2 and a.mods.dmg == 1, "重骰一定換成別種，位置不變")
+		r.gold = 10000
+	while Data.tier(a, a.fix) > 1:
+		ok(r.work(a, a.fix, true), "一路升到 T1")
+		r.gold = 10000
+	ok(not r.work(a, a.fix, true) and Data.gear_ok(a), "T1 不能再升")
+	r.take_off(u, "belt")
+	ok(var_to_str(all.call()) == var_to_str(bare), "改過的裝備脫下也會完整還原")
+	ok(r.work(twin, "perk", false) and twin.perk != "alchemist" and twin.fix == "perk" and not r.work(twin, "perk", true), "背包裡的也能改，特效只能重骰")
+	var t := _legend("titan")
+	t.mods.save = 1
+	r.stash.append(t)
+	ok(r.work_block(t, "perk", false) != "" and r.work_block(t, "max_hp", false) != "" and r.work(t, "save", true), "傳奇只有隨機那條能改")
+	ok(not r.work(_gear("head", {"hit": 1}), "hit", false), "不是自己的裝備不能改")
+	r.gold = 29
+	var poor := _gear("head", {"hit": 1})
+	r.stash.append(poor)
+	ok(not r.work(poor, "hit", false) and r.gold == 29 and poor.mods == {"hit": 1}, "錢不夠不能改")
+	for k in Data.SLOTS: # 每種裝備的每條詞條都換得掉
+		for i in 30:
+			var g := r.roll_gear(i % 3)
+			for m in g.mods.keys() + (["perk"] if g.perk else []):
+				ok(r.work_block(g, m, false) != "" or not r.fresh(g, m).is_empty(), "重骰有東西可換")
+	r.round_no = kept
+
+
+func legends() -> void:
+	var stage := func(cls: String, id: String) -> Dictionary:
+		var run := Run.new()
+		run.recruit([cls, "fighter"])
+		if id:
+			var g := _legend(id)
+			run.stash = [g]
+			run.wear(run.party[0], g)
+		var b := make_battle(3, run.party, 1, {"heal": 5}, {"foes": ["orc", "orc", "orc"], "theme": "night"})
+		b.surfaces.clear()
+		b.arena.platforms.clear()
+		var foes := b.units.filter(func(x): return x.team == 1)
+		for x in b.units:
+			if x.team == 2:
+				x.hp = 0
+		var u := run.party[0]
+		u.position = Vector3(0, 0, Arena.HOME)
+		run.party[1].position = Vector3(2, 0, Arena.HOME)
+		for i in 3:
+			foes[i].max_hp = 400
+			foes[i].hp = 400
+			foes[i].position = Vector3(i * 1.5, 0, Arena.HOME - 1.3)
+		u.hit = 60
+		u.save = 60
+		u.begin_turn(false)
+		b.active = u
+		b.order.assign(b.units)
+		return {"run": run, "b": b, "u": u, "ally": run.party[1], "foes": foes, "hit": Data.resolve(u, Data.attack(u), "attack")}
+	var done := func(t: Dictionary) -> void:
+		for x in t.run.party:
+			t.b.remove_child(x)
+		t.b.free()
+		t.run.dispose()
+	var t: Dictionary = stage.call("fighter", "bulwark")
+	t.foes[0].hp = 400
+	t.b.walk(t.foes[0], PackedVector3Array([t.foes[0].position, t.foes[0].position + Vector3(0, 0, -3)]))
+	ok(t.u.reaction, "不動壁壘：藉機攻擊不限次數")
+	done.call(t)
+	t = stage.call("fighter", "duel")
+	ok(t.b.crit_at(t.u, t.foes[0]) == 20, "決鬥者之約：旁邊有人沒有加成")
+	t.foes[1].hp = 0
+	t.foes[2].hp = 0
+	ok(t.b.crit_at(t.u, t.foes[0]) == 18, "決鬥者之約：落單才加成")
+	done.call(t)
+	t = stage.call("barbarian", "debt")
+	var full: float = t.b.expected(t.u, t.hit, t.foes[0], t.u.position)
+	t.u.hp = t.u.max_hp / 2
+	ok(t.b.expected(t.u, t.hit, t.foes[0], t.u.position) == full + 5, "血債：少五成生命傷害 +5")
+	done.call(t)
+	t = stage.call("barbarian", "landslide")
+	t.b._push(t.u.position, t.foes[0], 1.0, t.u)
+	ok(t.foes[1].hp < 400, "山崩戰靴：震傷旁邊的敵人")
+	ok(Data.resolve(t.u, Data.COMMON.shove, "shove").push == 6.0, "山崩戰靴：推得更遠")
+	done.call(t)
+	t = stage.call("rogue", "silent")
+	t.foes[0].hp = 1
+	t.u.status["hidden"] = 2
+	for i in 5: # 擲出 1 會落空
+		if t.foes[0].alive():
+			t.u.status["hidden"] = 2
+			t.b.use(t.u, t.hit, t.foes[0], t.foes[0].position)
+	ok(t.u.has("hidden"), "無聲：擊倒後繼續隱身")
+	t.b.use(t.u, t.hit, t.foes[1], t.foes[1].position)
+	ok(not t.u.has("hidden"), "無聲：沒擊倒就現身")
+	done.call(t)
+	t = stage.call("rogue", "plague")
+	t.foes[0].status["poison"] = 1
+	t.b.hurt(t.foes[0], 999, t.u, "")
+	ok(t.foes[1].has("poison"), "疫病之手：毒會傳開")
+	for x in t.run.party:
+		x.hp = 0
+	t.b.hurt(t.foes[1], 999, null, "")
+	ok(t.foes[1].hp == 0 and not t.foes[1].has("poison"), "對面全倒時也能正常倒下")
+	done.call(t)
+	t = stage.call("ranger", "alpha")
+	t.b._summon(t.u, "packwolf", 1)
+	ok(t.b.minions(t.u) == 2, "狼王項圈：一次兩隻")
+	ok(t.b.afford(t.u, Data.resolve(t.u, Data.SKILLS.wolfcall, "wolfcall")) != "", "狼王項圈：上限兩隻")
+	done.call(t)
+	t = stage.call("ranger", "farshot")
+	var close: float = t.b.expected(t.u, t.hit, t.foes[0], t.foes[0].position + Vector3(0, 0, 2))
+	ok(t.b.expected(t.u, t.hit, t.foes[0], t.foes[0].position + Vector3(0, 0, 12)) > close * 2 and t.hit.rng == 20.0, "千里眼：越遠越痛")
+	done.call(t)
+	t = stage.call("wizard", "inferno")
+	t.foes[0].status["burn"] = 1
+	t.b.hurt(t.foes[0], 999, t.u, "")
+	ok(t.foes[1].hp < 400 and t.b.surfaces.any(func(sf): return sf.id == "fire"), "焚世：爆炸並留下火焰")
+	done.call(t)
+	t = stage.call("wizard", "shatter")
+	var bolt := Data.resolve(t.u, Data.SKILLS.missile, "missile")
+	t.b._apply(t.u, bolt, t.foes[0], t.u.position)
+	ok(not t.foes[0].has("rooted"), "永凍之冠：沒緩速不會定身")
+	t.foes[0].status["slow"] = 1
+	t.b._apply(t.u, bolt, t.foes[0], t.u.position)
+	ok(t.foes[0].has("rooted"), "永凍之冠：緩速變定身")
+	done.call(t)
+	t = stage.call("cleric", "overflow")
+	var cure := Data.resolve(t.u, Data.SKILLS.cure, "cure")
+	ok(t.b.check(t.u, cure, t.ally, t.ally.position, t.u.position) == "", "聖者之淚：滿血也能治療")
+	t.b._apply(t.u, cure, t.ally, t.u.position)
+	ok(t.ally.temp > 0 and t.ally.temp <= 20, "聖者之淚：多的變成護盾")
+	done.call(t)
+	t = stage.call("cleric", "judgement")
+	t.ally.hp = 1
+	for i in 5:
+		t.b._apply(t.u, t.hit, t.foes[0], t.u.position)
+	ok(t.ally.hp > 1, "審判之槌：打人會治療隊友")
+	done.call(t)
+	t = stage.call("warlock", "soulchain")
+	t.b._summon(t.u, "imp", 1)
+	var pet: Unit = t.b.units[-1]
+	pet.max_hp = 100
+	pet.hp = 100
+	t.b.hurt(t.u, 10, t.foes[0], "")
+	ok(t.u.hp == t.u.max_hp - 5 and pet.hp == 95, "靈魂鎖鏈：召喚物分擔一半")
+	done.call(t)
+	t = stage.call("warlock", "whisper")
+	t.u.sp = 0
+	t.foes[0].status["hex"] = 1
+	t.b.hurt(t.foes[0], 999, t.u, "")
+	ok(t.u.sp == 1 and t.foes[1].has("hex") and not t.foes[2].has("hex"), "低語之書：詛咒跳到最近的敵人")
+	done.call(t)
+	t = stage.call("monk", "cloudstep")
+	full = t.b.expected(t.u, t.hit, t.foes[0], t.u.position)
+	t.b.walk(t.u, PackedVector3Array([t.u.position, t.u.position + Vector3(-4, 0, 0), t.u.position + Vector3(-8.1, 0, 0)]))
+	ok(t.b.expected(t.u, t.hit, t.foes[0], t.u.position) == full + 9.0, "踏雲履：走八公尺多兩顆骰")
+	for i in 5:
+		t.b._apply(t.u, t.hit, t.foes[0], t.u.position)
+	ok(not t.u.used.has("walked"), "踏雲履：打中就用掉")
+	done.call(t)
+	t = stage.call("monk", "riposte")
+	t.u.ac = 99
+	for i in 5:
+		t.b._apply(t.foes[0], Data.resolve(t.foes[0], Data.attack(t.foes[0]), "attack"), t.u, t.foes[0].position)
+		if t.u.reaction == false:
+			break
+	ok(not t.u.reaction, "金剛拳套：打空會被還擊")
+	done.call(t)
+	t = stage.call("rogue", "martyr")
+	t.b.hurt(t.u, 9, t.foes[0], "")
+	ok(t.foes[0].hp == 397, "殉道者胸甲：反彈三分之一")
+	done.call(t)
+	t = stage.call("rogue", "titan")
+	t.b.afflict(t.u, "prone", 1, t.foes[0])
+	ok(not t.u.has("prone") and t.b.immune(t.u, "push") and t.u.speed == 8.0, "巨人腰帶：推不動")
+	done.call(t)
+	t = stage.call("rogue", "bandolier")
+	t.ally.hp = 5
+	var potion := func() -> Dictionary: return t.b.ability_list(t.u).filter(func(s): return s.id == "heal")[0]
+	t.b.use(t.u, potion.call(), t.ally, t.ally.position)
+	ok(t.u.bonus == 1 and potion.call().cost == "b", "煉金師掛帶：每回合第一個道具免費")
+	done.call(t)
+	t = stage.call("fighter", "firebrand")
+	ok(t.hit.elem == "fire", "盜火者：變成火焰傷害")
+	for i in 5:
+		t.b._apply(t.u, t.hit, t.foes[0], t.u.position)
+	ok(t.b.surfaces.any(func(sf): return sf.id == "fire") and t.u.hp == t.u.max_hp, "盜火者：點燃目標腳下")
+	done.call(t)
+	t = stage.call("fighter", "")
+	full = t.b.expected(t.u, t.hit, t.foes[0], t.u.position)
+	done.call(t)
+	t = stage.call("fighter", "glass")
+	ok(t.b.expected(t.u, t.hit, t.foes[0], t.u.position) == full * 1.5 and t.b.resist(t.u, 10, "phys") == 15.0, "玻璃指環：攻守都多五成")
+	done.call(t)
+	t = stage.call("fighter", "miser")
+	ok(t.run.prize({"gold": 100}) == 125, "守財奴之戒：獎金多兩成五")
+	done.call(t)
+	t = stage.call("fighter", "twin")
+	ok(t.u.bonus == 2 and t.u.max_sp == 2, "雙子指環：兩個附贈動作")
+	done.call(t)
+	for id in ["mask", "passage", "comet", "rewind"]:
+		t = stage.call("fighter", id)
+		var skill: String = Data.LEGENDS[id].skill
+		ok(t.b.ability_list(t.u).any(func(s): return s.id == skill), "技能列看得到：" + id)
+		if Data.SKILLS[skill].has("once"):
+			var s := Data.resolve(t.u, Data.SKILLS[skill], skill)
+			t.b.use(t.u, s, t.u if s.tgt == "self" else null, t.foes[2].position)
+			t.u.action = 1
+			ok(t.b.afford(t.u, s) == "本場已使用", "每場一次：" + id)
+		done.call(t)
 
 
 func saves() -> void:
@@ -760,7 +1074,8 @@ func saves() -> void:
 		r.win({"mod": "elite"} if i == 1 else {})
 	ok(r.store(), "可以存檔")
 	r.gold = 999
-	r.buy_trinket(r.party[1], r.offers[0])
+	for g in r.offers.duplicate():
+		r.buy_gear(r.party[1], g)
 	r.buy_weapon(r.party[0])
 	r.upgrade(r.party[3], "wave")
 	r.buy_item("bomb")
@@ -801,16 +1116,36 @@ func saves() -> void:
 	ok(not FileAccess.file_exists(Run.save_path), "可以刪除存檔")
 
 
-## 戴滿就換掉最便宜的；新的沒有比較貴就不換
-func _dress(run: Run, u: Unit, id: String, how: Callable) -> void:
-	var out := ""
-	if run.is_full(u):
-		for k in u.trinkets:
-			if out == "" or Data.TRINKETS[k].price < Data.TRINKETS[out].price:
-				out = k
-		if Data.TRINKETS[id].price <= Data.TRINKETS[out].price:
-			return
-	how.call(u, id, out)
+## 粗略估一件裝備值多少，給 AI 決定誰穿
+func _worth(g: Dictionary) -> float:
+	var v := 5.0 if g.legend else 4.0 if g.perk else 0.0
+	for k in g.mods:
+		v += g.mods[k] * {"dmg": 3.0, "hit": 3.0, "ac": 3.0, "max_hp": 0.5, "max_sp": 2.0, "leech": 2.0, "start_temp": 0.4, "speed": 0.7, "crit": 0.2, "area": 2.0}.get(k, 0.5)
+	return v
+
+
+## 給進步最多的人穿，都用不到就賣掉
+func _dress(run: Run, g: Dictionary) -> void:
+	if OS.has_environment("NAKED"): # 量平衡用：完全不穿裝備
+		return
+	var top := 0.0
+	var who: Unit
+	var at := ""
+	for u in run.party:
+		if run.can_wear(u, g):
+			for k in Run.slots_for(g):
+				var gain := _worth(g) - (_worth(u.gear[k]) if u.gear.has(k) else 0.0)
+				if gain > top:
+					top = gain
+					who = u
+					at = k
+	if who == null:
+		run.sell(g)
+		return
+	var old: Dictionary = who.gear.get(at, {})
+	run.wear(who, g, at)
+	if old:
+		_dress(run, old)
 
 
 func play(team: Array, id: int) -> int:
@@ -842,7 +1177,7 @@ func play(team: Array, id: int) -> int:
 			met[k] = true
 		var camp := run.win(contract, feats)
 		for k in run.stash.duplicate():
-			_dress(run, run.party[run.rng.randi() % 4], k, run.take_stash)
+			_dress(run, k)
 		if camp:
 			run.take_boon(run.boon_offers[run.rng.randi() % run.boon_offers.size()])
 			for u in run.party:
@@ -853,9 +1188,22 @@ func play(team: Array, id: int) -> int:
 					if not deep.is_empty():
 						opts = [deep[run.rng.randi() % deep.size()]]
 				run.upgrade(u, opts[run.rng.randi() % (2 if opts.size() > 1 and opts[0].kind != "stat" else opts.size())].id)
-			if OS.has_environment("GEAR"): # 量平衡用：先把錢花在飾品上
+			if OS.has_environment("GEAR"): # 量平衡用：先把錢花在裝備上
 				for k in run.offers.duplicate():
-					_dress(run, run.party[run.rng.randi() % 4], k, run.buy_trinket)
+					run.buy_gear(run.party[0], k)
+				for k in run.stash.duplicate():
+					_dress(run, k)
+			if OS.has_environment("FORGE"): # 量平衡用：先把錢花在改裝，挑最便宜的升級，沒得升就算了
+				while true:
+					var jobs := []
+					for u in run.party:
+						for g in u.gear.values():
+							for k in g.mods:
+								if k in ["dmg", "hit", "ac", "max_hp", "leech", "max_sp"] and run.work_block(g, k, true) == "":
+									jobs.append([Run.work_price(g, true), g, k])
+					jobs.sort_custom(func(a, b): return a[0] < b[0])
+					if jobs.is_empty() or not run.work(jobs[0][1], jobs[0][2], true):
+						break
 			while run.items.heal < 3 and run.gold >= 25:
 				run.buy_item("heal")
 			for i in 8:

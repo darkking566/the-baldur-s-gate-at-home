@@ -1,7 +1,7 @@
 extends Node
 ## 流程：標題 → 選隊伍 → 選挑戰 → 戰鬥 → 選挑戰……每三場進營地，直到全隊倒下。
 
-const TABS := {"up": ["升級", "star"], "gear": ["裝備", "sword"], "items": ["道具", "potion"]}
+const TABS := {"up": ["升級", "star"], "gear": ["裝備", "plate"], "shop": ["商店", "coin"], "items": ["道具", "potion"]}
 
 var run: Run
 var saved: Run # 標題讀到的存檔，按「繼續」才會接手
@@ -650,8 +650,11 @@ func _start() -> void:
 
 # ---------- 選挑戰 ----------
 
+var _won := {}
+
 ## won 是剛打贏的那場；從營地或存檔過來就是空的
 func show_contracts(won := {}) -> void:
+	_won = won
 	var kept := run.store()
 	_set_scene("camp")
 	Sound.tune("music_camp")
@@ -679,7 +682,19 @@ func show_contracts(won := {}) -> void:
 		_label(t, "%s　%d 級" % [u.title, u.lvl], 18)
 		_bar(t, float(u.hp) / u.max_hp, Color("b83a30"), "生命 %d / %d" % [u.hp, u.max_hp])
 		_bar(t, float(u.sp) / maxi(1, u.max_sp), Color("3f7fc0"), "能量 %d / %d" % [u.sp, u.max_sp])
-	_stash(v, 1)
+	var bag := _hbox(v, 12)
+	var open := _button(bag, "裝備與背包%s" % ("（%d 件）" % run.stash.size() if run.stash else ""), func():
+		_scrolled = 0
+		show_gear(), true, 18)
+	open.icon = Look.icon("plate")
+	open.add_theme_constant_override("icon_max_width", 24)
+	if not won.is_empty():
+		_label(bag, "戰利品", 17, Look.DIM).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		for g in run.loot:
+			var l := _label(bag, "%s【%s】" % [Data.gear_name(g), Data.RARES[g.rare].name], 18, Data.RARES[g.rare].color)
+			l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			l.mouse_filter = Control.MOUSE_FILTER_PASS
+			l.tooltip_text = _gear_tip(g)
 	_boon_line(v)
 	_spring(v)
 	var line := _hbox(v, 20)
@@ -733,7 +748,7 @@ func _contract(to: Node, c: Dictionary) -> void:
 	g.alignment = BoxContainer.ALIGNMENT_CENTER
 	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pic(g, Look.icon("coin"), 22, Look.GOLD)
-	_label(g, "%d 金幣%s" % [run.prize(c), "＋一件飾品" if m.has("prize") or c.mod == "boss" else ""], 19, Look.GOLD)
+	_label(g, "%d 金幣%s" % [run.prize(c), "＋兩件裝備" if m.has("prize") or c.mod == "boss" else "＋一件裝備"], 19, Look.GOLD)
 
 
 ## 合約卡上方的場地實景：圖往下淡出，左下是賽制與場地名，右上是規則圖示
@@ -794,51 +809,222 @@ func _track(to: Node) -> void:
 	to.add_child(c)
 
 
-## 打贏得到、還沒分配的飾品
-func _stash(to: Node, rows: int) -> void:
-	if run.stash.is_empty():
-		return
-	var list := _scroll(to)
+# ---------- 裝備 ----------
+
+var _scrolled := 0 # 清單捲到哪裡；每點一下就會重畫，要捲回原處
+
+func _keep_scroll(list: Node) -> void:
 	var box: ScrollContainer = list.get_parent().get_parent()
-	box.size_flags_vertical = Control.SIZE_FILL
-	box.custom_minimum_size.y = mini(run.stash.size(), rows) * 84
-	var loot := run.stash.duplicate()
-	loot.reverse() # 剛拿到的在最上面
-	for id in loot:
-		var t: Dictionary = Data.TRINKETS[id]
-		var h := _hbox(_panel(list), 12)
-		_pic(h, Look.icon(t.icon), 34, Look.GOLD)
-		var v := _vbox(h, 0)
-		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_label(v, "戰利品：" + t.name, 18, Look.GOLD)
-		_label(v, Data.trinket_desc(id), 14, Look.DIM).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		for u in run.party:
-			_button(h, "給" + u.title, _wear_or_swap.bind(u, id, _give.bind(u, id)), run.can_wear(u, id), 15)
+	var at := _scrolled
+	await get_tree().process_frame # 排版完才知道能捲多長
+	if is_instance_valid(box):
+		box.scroll_vertical = at
+		box.get_v_scroll_bar().value_changed.connect(func(x): _scrolled = int(x))
 
 
-## 還有空位就直接戴；戴滿了先問要換下哪一件，再把答案交給 action
-func _wear_or_swap(u: Unit, id: String, action: Callable) -> void:
-	if not run.is_full(u):
-		action.call("")
+## 兩場之間的裝備視窗；營地用的是右側的裝備分頁
+func show_gear() -> void:
+	run.store()
+	if not is_instance_valid(chosen) or not run.party.has(chosen):
+		chosen = run.party[0]
+	var v := _open_over("裝備", 640)
+	_who(v, show_gear)
+	var list := _scroll(v)
+	list.get_parent().get_parent().custom_minimum_size.y = 560
+	_worn(list, show_gear)
+	_bag(list, show_gear)
+	_keep_scroll(list)
+	_button(v, "完成", func():
+		_close_over()
+		show_contracts(_won), true, 21)
+
+
+## 一排鬥士名字，點了換人
+func _who(to: Node, redo: Callable) -> void:
+	var h := _hbox(to, 8)
+	for u in run.party:
+		var b := _button(h, u.title, func():
+			chosen = u
+			_scrolled = 0
+			redo.call())
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if u == chosen:
+			b.add_theme_stylebox_override("normal", Look.picked())
+
+
+## 鐵匠改裝：先挑一件。每次都連底下的營地一起重畫，隨時關掉視窗金幣和數值都是對的
+func show_forge() -> void:
+	show_camp()
+	var v := _open_over("改裝裝備", 640)
+	_who(v, show_forge)
+	var list := _scroll(v)
+	list.get_parent().get_parent().custom_minimum_size.y = 560
+	for part in [["%s身上" % chosen.title, chosen.gear.values()], ["背包", run.stash]]:
+		_label(list, part[0] if part[1] else part[0] + "沒有裝備", 17, Look.DIM)
+		for g in part[1]:
+			_gear_row(list, g, "改裝", show_work.bind(g), true)
+	_keep_scroll(list)
+	_button(v, "完成", _close_over, true, 21)
+
+
+## 改一件：每條詞條一列，右邊是重骰和升級。was 是上一次改之前那條的樣子
+func show_work(g: Dictionary, was := "") -> void:
+	show_camp()
+	var v := _open_over("改裝：" + Data.gear_name(g), 760)
+	var fix: String = g.get("fix", "")
+	_lead(v, "選定後就只能一直改同一條，而且越改越貴。" if fix == "" else "這件已選定一條，改過 %d 次。" % g.works)
+	var line := func(k: String) -> String: return Data.gear_effect(g) if k == "perk" else Data.mods_text(g, [k])
+	for k in g.mods.keys() + (["perk"] if Data.gear_effect(g) else []):
+		var h := _hbox(v, 10)
+		var t := _label(h, line.call(k), 18, Look.GOLD if k == "perk" else Color("8df0a0") if Data.tier(g, k) == 1 else Look.TEXT)
+		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		if fix and fix != k:
+			t.modulate.a = 0.5
+		for up in [false, true]:
+			if k == "perk" and up:
+				continue
+			var no := run.work_block(g, k, up)
+			var price := Run.work_price(g, up)
+			var b := _button(h, no if no else "%s　%d" % ["升到 T%d" % (Data.tier(g, k) - 1) if up else "重骰", price], func():
+				var old: String = line.call(k)
+				if run.work(g, k, up):
+					Sound.play("level")
+					show_work(g, old), no == "" and run.gold >= price, 16)
+			b.custom_minimum_size = Vector2(150, 46)
+			if not up and no == "":
+				b.tooltip_text = "換成其中一種：" + "、".join(run.fresh(g, k).map(func(x): return Data.PERKS[x].name if k == "perk" else Data.STATS[x].name))
+			if no and not up: # 整條都不能改，寫一次原因就好
+				break
+	if was:
+		_label(v, "剛才：%s → %s" % [was, line.call(fix)], 16, Look.GREEN).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label(v, "金幣 %d" % run.gold, 17, Look.GOLD)
+	_button(v, "改別件", show_forge, true, 21)
+	_button(v, "完成", _close_over, true, 21)
+
+
+func _gear_tip(g: Dictionary) -> String:
+	var t := "%s\n%s%s" % [Data.gear_name(g), Data.RARES[g.rare].name, Data.SLOTS[g.slot].name]
+	if g.cls:
+		t += "．%s專用" % Data.CLASSES[g.cls].name
+	if g.mods:
+		t += "\n" + Data.mods_text(g)
+	if Data.gear_effect(g):
+		t += "\n" + Data.gear_effect(g)
+	var path: String = Data.LEGENDS[g.legend].get("path", "") if g.legend else ""
+	if path:
+		t += "\n流派核心：" + Data.CLASSES[g.cls].paths[path].name
+	return t
+
+
+## 身上的九格，點一下脫下
+func _worn(to: Node, redo: Callable) -> void:
+	var u := chosen
+	_label(to, "%s身上的裝備（點一下脫下）" % u.title, 17, Look.DIM)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	to.add_child(grid)
+	for k in Data.WORN:
+		var g: Dictionary = u.gear.get(k, {})
+		var tint: Color = Data.RARES[g.rare].color if g else Color("4a4350")
+		var c := _card(grid, Data.WORN[k], func():
+			run.take_off(u, k)
+			_dressed(u)
+			redo.call(), not g.is_empty(), tint)
+		c[0].custom_minimum_size = Vector2(0, 56)
+		c[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c[0].tooltip_text = _gear_tip(g) if g else ""
+		var h := _hbox(c[1], 6)
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pic(h, Look.icon(Data.gear_icon(g) if g else Data.SLOTS[k.trim_suffix("1").trim_suffix("2")].icon), 26, tint)
+		var t := _vbox(h, -2)
+		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		t.alignment = BoxContainer.ALIGNMENT_CENTER
+		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_label(t, Data.WORN[k], 12, Look.DIM)
+		var n := _label(t, Data.gear_name(g) if g else "空", 14, tint if g else Look.DIM)
+		n.clip_text = true
+		n.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+
+func _bag(to: Node, redo: Callable) -> void:
+	var u := chosen
+	_label(to, "背包（%d 件）" % run.stash.size() if run.stash else "背包是空的", 17, Look.DIM)
+	var list := run.stash.duplicate()
+	list.sort_custom(func(a, b): return [int(run.can_wear(u, a)), a.rare] > [int(run.can_wear(u, b)), b.rare])
+	for g in list:
+		var h := _hbox(to, 6)
+		_gear_row(h, g, "穿上", _put_on.bind(u, g, redo), run.can_wear(u, g))
+		var b := _button(h, "賣 %d" % run.sell_price(g), func():
+			run.sell(g)
+			Sound.play("coin")
+			redo.call(), true, 15)
+		b.custom_minimum_size.x = 64
+
+
+## 一件裝備一列：名稱、詞條、特效，最後一行是現在穿的
+func _gear_row(to: Node, g: Dictionary, right: String, action: Callable, enabled: bool) -> void:
+	var u := chosen
+	var tint: Color = Data.RARES[g.rare].color
+	var c := _card(to, Data.gear_name(g), action, enabled, tint)
+	c[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c[0].tooltip_text = _gear_tip(g)
+	var h := _hbox(c[1], 10)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pic(h, Look.icon(Data.gear_icon(g)), 34, tint)
+	var v := _vbox(h, 0)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var path: String = Data.LEGENDS[g.legend].get("path", "") if g.legend else ""
+	_label(v, "%s　%s%s%s" % [Data.gear_name(g), Data.RARES[g.rare].name, "．%s專用" % Data.CLASSES[g.cls].name if g.cls else "", "．%s核心" % Data.CLASSES[g.cls].paths[path].name if path else ""], 17, tint)
+	var best: bool = g.mods.keys().any(func(m): return Data.tier(g, m) == 1) # 有 T1 就用亮綠色，掃一眼就看得到
+	var lines := [[Data.mods_text(g), Color("8df0a0") if best else Look.TEXT], [Data.gear_effect(g), Look.GOLD]]
+	if run.can_wear(u, g) and not u.gear.values().has(g):
+		for k in Run.slots_for(g):
+			if u.gear.has(k):
+				var old: Dictionary = u.gear[k]
+				lines.append(["現在：%s（%s）" % [Data.gear_name(old), Data.mods_text(old)], Look.DIM])
+	for l in lines:
+		if l[0]:
+			var d := _label(v, l[0], 14, l[1])
+			d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			d.custom_minimum_size.x = 200
+	var r := _hbox(h, 4)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_label(r, right, 17, Look.GOLD if enabled else Look.DIM)
+	if right.is_valid_int():
+		_pic(r, Look.icon("coin"), 18, Look.GOLD)
+
+
+func _put_on(u: Unit, g: Dictionary, redo: Callable) -> void:
+	if g.slot != "ring" or run.free_slot(u, g):
+		run.wear(u, g)
+		_dressed(u)
+		redo.call()
 		return
-	var v := _open_over("%s已經戴滿 %d 件" % [u.title, Run.WEAR_MAX], 620)
-	_label(v, "要戴上「%s」（%s），換下哪一件？換下的會放回戰利品，可以給別人。" % [Data.TRINKETS[id].name, Data.trinket_desc(id)], 17).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	for k in u.trinkets:
-		var t: Dictionary = Data.TRINKETS[k]
-		_row(v, t.icon, Color("c79be8") if t.has("perk") else Color("a8b088"), t.name, Data.trinket_desc(k), "換下", func():
+	var v := _open_over("換下哪一只戒指？", 560)
+	for k in Run.slots_for(g):
+		var old: Dictionary = u.gear[k]
+		var h := _hbox(v, 0)
+		_gear_row(h, old, "換下", func():
 			_close_over()
-			action.call(k))
-	_button(v, "不換了", _close_over, true, 21)
+			run.wear(u, g, k)
+			_dressed(u)
+			redo.call(), true)
+	_button(v, "不換了", func():
+		_close_over()
+		redo.call(), true, 21)
 
 
-func _give(out: String, u: Unit, id: String) -> void:
-	run.take_stash(u, id, out)
+func _dressed(u: Unit) -> void:
 	Sound.play("level")
-	if run.round_no % Run.CAMP_EVERY == 0:
+	if run.round_no > 0 and run.round_no % Run.CAMP_EVERY == 0: # 還在營地，上限變了就補滿
 		u.refill()
-		show_camp()
-	else:
-		show_contracts()
 
 
 func _to_title() -> void:
@@ -960,7 +1146,6 @@ func show_camp() -> void:
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_spring(middle)
-	_stash(middle, 5)
 	var right := _panel(cols, 560)
 	var tabs := _hbox(right, 8)
 	for k in TABS:
@@ -974,8 +1159,12 @@ func show_camp() -> void:
 	var list := _scroll(right)
 	match tab:
 		"up": _camp_upgrades(list)
-		"gear": _camp_gear(list)
+		"gear":
+			_worn(list, show_camp)
+			_bag(list, show_camp)
+		"shop": _camp_shop(list)
 		"items": _camp_items(list)
+	_keep_scroll(list)
 	var waiting := run.party.filter(func(x): return run.points.get(x, 0) > 0).size()
 	var foot := _hbox(v, 14)
 	_button(foot, "存檔並回標題", _to_title)
@@ -1011,16 +1200,12 @@ func _camp_party(to: Node) -> void:
 	_label(list, "武器 +%d　護甲 +%d%s" % [u.weapon_lv, u.armor_lv, "　吸血 %d" % u.leech if u.leech else ""], 15)
 	var flow := HFlowContainer.new()
 	list.add_child(flow)
-	for k in u.skills:
+	for k in u.arts():
 		var t := Tile.make(Data.resolve(u, Data.SKILLS[k], k), 48)
 		t.tooltip_text = "%s\n%s\n%s%s" % [t.skill.name, Look.cost_text(t.skill), t.skill.desc, "\n★ 精通：" + t.skill.mastery if t.skill.has("mastery") else ""]
 		flow.add_child(t)
-	for k in u.perks:
+	for k in u.traits():
 		_label(list, Data.perk_text(k), 14, Look.GOLD).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_label(list, "飾品 %d / %d%s" % [u.trinkets.size(), Run.WEAR_MAX, "　" + "、".join(u.trinkets.map(func(k): return Data.TRINKETS[k].name)) if u.trinkets else ""], 15).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	for k in u.trinkets:
-		if not Data.TRINKETS[k].has("perk"):
-			_label(list, "%s：%s" % [Data.TRINKETS[k].name, Data.trinket_desc(k)], 14, Look.DIM)
 
 
 func _camp_upgrades(list: Node) -> void:
@@ -1060,17 +1245,16 @@ func _master_row(to: Node, u: Unit, id: String, ways: Array, free: bool) -> void
 		_button(flow, o.desc, _upgrade.bind(u, o.id), free, 15)
 
 
-func _camp_gear(list: Node) -> void:
+func _camp_shop(list: Node) -> void:
 	var u := chosen
-	_label(list, "替%s買裝備" % u.title, 17, Look.DIM)
+	_label(list, "鐵匠：替%s強化，換裝備也不會消失" % u.title, 17, Look.DIM)
 	_row(list, "sword", Color("d8a070"), "強化武器 +%d" % (u.weapon_lv + 1), "命中 +1、傷害 +1", str(run.weapon_price(u)), _buy.bind(run.buy_weapon.bind(u)), run.gold >= run.weapon_price(u))
 	_row(list, "shield", Color("7fa8d8"), "強化護甲 +%d" % (u.armor_lv + 1), "防禦 +1", str(run.armor_price(u)), _buy.bind(run.buy_armor.bind(u)), run.gold >= run.armor_price(u))
-	_label(list, "本次飾品（已戴 %d / %d 件%s）" % [u.trinkets.size(), Run.WEAR_MAX, "，買了要換下一件" if run.is_full(u) else ""], 17, Look.DIM)
-	for k in run.offers:
-		var t: Dictionary = Data.TRINKETS[k]
-		_row(list, t.icon, Color("c79be8") if t.has("perk") else Color("a8b088"), t.name,
-			Data.trinket_desc(k) + ("" if run.can_wear(u, k) else "（已經有這個效果）"), str(t.price), _wear_or_swap.bind(u, k, func(out): _buy(run.buy_trinket.bind(u, k, out))), run.gold >= t.price and run.can_wear(u, k))
-	_row(list, "dice", Color("9a9088"), "換一批飾品", "重新抽四件", str(Run.REROLL_PRICE), _buy.bind(run.reroll), run.gold >= Run.REROLL_PRICE)
+	_row(list, "hammer", Color("c9a45c"), "改裝裝備", "重骰一條詞條，或把一條升一級", "", show_forge)
+	_label(list, "裝備：買了先放背包，%s那一格空著就直接穿上" % u.title, 17, Look.DIM)
+	for g in run.offers:
+		_gear_row(list, g, str(Data.gear_price(g)), _buy.bind(run.buy_gear.bind(u, g)), run.gold >= Data.gear_price(g))
+	_row(list, "dice", Color("9a9088"), "換一批裝備", "重新抽 %d 件" % Run.SHOP_SIZE, str(Run.REROLL_PRICE), _buy.bind(run.reroll), run.gold >= Run.REROLL_PRICE)
 
 
 func _camp_items(list: Node) -> void:
@@ -1082,11 +1266,13 @@ func _camp_items(list: Node) -> void:
 
 func _choose(u: Unit) -> void:
 	chosen = u
+	_scrolled = 0
 	show_camp()
 
 
 func _tab(k: String) -> void:
 	tab = k
+	_scrolled = 0
 	show_camp()
 
 
@@ -1268,7 +1454,7 @@ func _choice(to: Node, title: String, names: Array, now: int, action: Callable) 
 			b.add_theme_stylebox_override("normal", Look.picked())
 
 
-const HELP := {"turn": ["回合", "hourglass"], "hit": ["命中", "target"], "place": ["站位", "boot"], "ground": ["地面", "flames"], "status": ["狀態", "venom"], "tactic": ["戰術", "banner"], "feat": ["打賞", "coin"]}
+const HELP := {"turn": ["回合", "hourglass"], "hit": ["命中", "target"], "place": ["站位", "boot"], "gear": ["裝備", "plate"], "ground": ["地面", "flames"], "status": ["狀態", "venom"], "tactic": ["戰術", "banner"], "feat": ["打賞", "coin"]}
 var help_tab := "turn"
 
 
@@ -1323,6 +1509,17 @@ func show_help() -> void:
 			_tip(grid, "fire", Color("ff8a6a"), "地面會連鎖", "油漬和毒霧碰到火都會燒起來。")
 			_tip(grid, "banner", Color("ffb347"), "先打指揮官", "聰明的敵人會下令圍攻。打倒或打暈頭上有旗子的，命令就失效。最後一個倒下時，憑本能的會潰逃或發狂。")
 			_tip(grid, "eye", Look.BLUE, "看穿敵人", "游標移到敵人身上，看牠是憑本能、懂戰術，還是會指揮。")
+		"gear":
+			_lead(body, "每名鬥士有九格裝備，戒指可以戴兩只。打贏每場都會掉裝備，營地也能買；不要的可以賣掉。")
+			body.add_child(grid)
+			_tip(grid, "boot", Data.RARES[0].color, "普通", "一條數值詞條。")
+			_tip(grid, "belt", Data.RARES[1].color, "魔法", "兩條數值詞條。")
+			_tip(grid, "helm", Data.RARES[2].color, "稀有", "兩條數值，再加一條特效，例如命中時點燃。")
+			_tip(grid, "amulet", Data.RARES[3].color, "傳奇", "只有一條隨機數值，但帶著改變打法的效果或技能，不一定比稀有強。")
+			_tip(grid, "star", Look.GOLD, "流派核心", "有些傳奇裝限定職業，配合特定流派最能發揮。")
+			_tip(grid, "coin", Look.GOLD, "首領戰與精英賽", "會多掉一件；首領戰至少有一件稀有以上。")
+			_tip(grid, "hammer", orange, "鐵匠改裝", "營地商店裡可以重骰一條詞條，或把一條升一級。每件只能選定一條來改，越改越貴。")
+			_tip(grid, "sword", Color("8df0a0"), "詞條級別", "T1 最強，數字越大越弱。打得越後面，越可能出高級詞條；T1 要打贏 %d 場後才會出現。" % Data.T1_ROUND)
 		"ground":
 			_lead(body, "技能和道具會改變地面，有些競技場本來就有。除了聖域都不分敵我，站位前先看清楚。")
 			body.add_child(grid)

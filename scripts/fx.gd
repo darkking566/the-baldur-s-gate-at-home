@@ -787,7 +787,7 @@ func _beam(u: Unit, end: Vector3, s: Dictionary, c: Color) -> void:
 func _area(u: Unit, at: Vector3, s: Dictionary, c: Color) -> void:
 	var up := at + Vector3.UP * 0.3
 	match s.id:
-		"meteor":
+		"meteor", "starfall":
 			var warn := decal(at, s.r, "rune", c, 3.0)
 			var ball := SphereMesh.new()
 			ball.radius = 1.1

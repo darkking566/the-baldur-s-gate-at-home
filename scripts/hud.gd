@@ -596,7 +596,9 @@ func _draw_vitals() -> void:
 	for i in maxi(1, u.action):
 		vitals.draw_circle(Vector2(10 + i * 20, y), 8, Color("6fe07a") if i < u.action else Color("29352a"))
 	var bx := 24.0 + maxi(1, u.action) * 20
-	vitals.draw_colored_polygon([Vector2(bx - 9, y + 8), Vector2(bx + 9, y + 8), Vector2(bx, y - 9)], Color("ffa640") if u.bonus > 0 else Color("3a2f22"))
+	for i in maxi(1, u.bonus):
+		bx += 20.0 * mini(i, 1)
+		vitals.draw_colored_polygon([Vector2(bx - 9, y + 8), Vector2(bx + 9, y + 8), Vector2(bx, y - 9)], Color("ffa640") if u.bonus > 0 else Color("3a2f22"))
 	var mx := bx + 24
 	vitals.draw_style_box(Look.box(Color("0d0a0f"), 0, Color("4a3d2c"), 4), Rect2(mx, y - 10, w - mx, 20))
 	var full := maxf(u.speed, u.move)

@@ -60,7 +60,7 @@ static func apply() -> void:
 	Sound.volumes()
 
 
-## 有 need 的飾品與祝福要先解鎖才會出現
+## 有 need 的詞條與祝福要先解鎖才會出現
 static func open(entry: Dictionary) -> bool:
 	return not entry.has("need") or unlocked.has(entry.need)
 

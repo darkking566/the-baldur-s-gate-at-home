@@ -174,7 +174,7 @@ func _place(u: Unit, p: Vector3) -> void:
 	u.position = arena.grounded(p)
 	u.status.clear()
 	u.used.clear()
-	u.temp = 6 + u.lvl * 2 if u.perk("ward") else 0
+	u.temp = u.start_temp + (6 + u.lvl * 2 if u.perk("ward") else 0)
 	u.rotation.y = 0.0 if u.team == 0 else PI
 	u.refresh_pose()
 
@@ -394,6 +394,8 @@ static func is_ranged(s: Dictionary) -> bool:
 func immune(x: Unit, id: String) -> bool:
 	if x.team == 2:
 		return id != "push"
+	if x.perk("titan") and id in ["push", "prone"]:
+		return true
 	if x.perk("undead") and id in ["poison", "fear"]:
 		return true
 	if x.perk("flying") and id == "prone":
@@ -405,6 +407,11 @@ func immune(x: Unit, id: String) -> bool:
 
 func minions(u: Unit) -> int:
 	return units.filter(func(x): return x.owner_unit == u and x.alive()).size()
+
+
+## 召喚物上限
+func _pack_size(u: Unit) -> int:
+	return 4 if u.team == 1 else 1 + int(u.perk("alpha"))
 
 
 ## 目前付不付得起；空字串代表可以
@@ -419,7 +426,7 @@ func afford(u: Unit, s: Dictionary) -> String:
 		return "生命不足"
 	if s.has("once") and u.used.has("battle_" + s.id):
 		return "本場已使用"
-	if s.has("summon") and minions(u) >= (4 if u.team == 1 else 1):
+	if s.has("summon") and minions(u) >= _pack_size(u):
 		return "召喚物已達上限"
 	if s.has("item") and items.get(s.item, 0) < 1:
 		return "道具已用完"
@@ -441,7 +448,7 @@ func check(u: Unit, s: Dictionary, t: Unit, p: Vector3, from: Vector3) -> String
 			return "看不見目標"
 		if s.has("downed") and t.alive():
 			return "只能扶起倒下的隊友"
-		if s.has("heal") and t.hp >= t.max_hp:
+		if s.has("heal") and t.hp >= t.max_hp and (not u.perk("overflow") or s.has("item")):
 			return "生命已滿"
 		if not s.has("heal") and not t.alive():
 			return "目標已倒下"
@@ -607,6 +614,12 @@ func can_sneak(u: Unit, s: Dictionary, t: Unit, adv: int) -> bool:
 	return u.sneak > 0 and not u.used.has("sneak") and s.has("weapon") and adv >= 0 and (adv > 0 or _ally_beside(u, t))
 
 
+## 擲出多少以上算重擊
+func crit_at(u: Unit, x: Unit) -> int:
+	var alone := u.perk("duel") and not units.any(func(y): return y != x and y.team == x.team and y.alive() and Arena.flat(y.position, x.position) <= 3.0)
+	return 20 - int(u.perk("keen")) - (2 if alone else 0)
+
+
 func _ally_beside(u: Unit, t: Unit) -> bool:
 	return units.any(func(x): return x != u and x.team == u.team and x.alive() and Arena.flat(x.position, t.position) <= Data.MELEE + 0.3)
 
@@ -623,8 +636,19 @@ func _damage_parts(u: Unit, s: Dictionary, x: Unit, from: Vector3) -> Dictionary
 		flat += (3 if u.has("rage") else 0) + (5 if u.perk("bloodied") and u.hp * 2 < u.max_hp else 0)
 		if u.perk("zeal"):
 			extra.append([1, 8])
+		if u.perk("debt"):
+			flat += (u.max_hp - u.hp) * 10 / u.max_hp
+		if u.perk("cloudstep") and u.used.get("walked", 0.0) >= 4.0:
+			extra.append([mini(3, int(u.used.walked / 4.0)), 8])
 		if u.perk("longshot") and Arena.flat(from, x.position) > 8.0:
 			flat += 4
+	if u.perk("farshot") and is_ranged(s) and not s.has("item"):
+		var far := Arena.flat(from, x.position)
+		flat += 2 * int(far / 4.0)
+		if far < 6.0:
+			mult *= 0.5
+	if u.perk("glass"):
+		mult *= 1.5
 	if u.has("enrage"):
 		flat += 2
 	if u.perk("avenger") and units.any(func(y): return y.team == u.team and not y.alive() and y.owner_unit == null):
@@ -656,6 +680,10 @@ func resist(x: Unit, amount: float, elem: String) -> float:
 		amount *= 0.5
 	if x.has("hex"):
 		amount *= 1.2
+	if x.perk("glass"):
+		amount *= 1.5
+	if x.perk("coat_" + elem):
+		amount *= 0.5
 	if x.perk("ironbody"):
 		amount -= 2
 	return amount
@@ -818,7 +846,7 @@ func walk(u: Unit, path: PackedVector3Array) -> void:
 		u.body.walking = true
 	for i in range(1, path.size()):
 		for x in _leaving(u, path[i - 1], path[i]):
-			x.reaction = false
+			x.reaction = x.perk("bulwark")
 			say("%s 對離開的 %s 發動藉機攻擊！" % [x.title, u.title])
 			pop(x, "藉機攻擊", Color("ffb86b"))
 			var s := Data.resolve(x, Data.attack(x), "attack")
@@ -839,6 +867,7 @@ func walk(u: Unit, path: PackedVector3Array) -> void:
 				u.body.walking = true
 		var step := Arena.flat(path[i - 1], path[i])
 		u.move = maxf(0, u.move - step)
+		u.used["walked"] = u.used.get("walked", 0.0) + step
 		u.face(path[i])
 		var k := 0.0
 		while not fast and k < 1.0:
@@ -858,6 +887,7 @@ func walk(u: Unit, path: PackedVector3Array) -> void:
 
 func use(u: Unit, s: Dictionary, t: Unit, p: Vector3) -> void:
 	_spree = 0
+	var veiled := u.has("hidden")
 	match s.cost:
 		"a": u.action -= 1
 		"b": u.bonus -= 1
@@ -868,6 +898,7 @@ func use(u: Unit, s: Dictionary, t: Unit, p: Vector3) -> void:
 		u.used["battle_" + s.id] = true
 	if s.has("item"):
 		items[s.item] -= 1
+		u.used["bandolier"] = true
 	if t and s.tgt != "ground":
 		p = t.position
 	if s.tgt != "self":
@@ -930,11 +961,15 @@ func use(u: Unit, s: Dictionary, t: Unit, p: Vector3) -> void:
 		ignite(p, s.r)
 	if s.tgt == "foe" or (s.n > 0 and not s.has("heal")):
 		u.status.erase("hidden")
+		if veiled and _spree > 0 and u.alive() and u.perk("silent"):
+			afflict(u, "hidden", 2, u)
 	if u.body:
 		u.body.refresh(u)
 
 
 func _summon(u: Unit, id: String, count: int) -> void:
+	if u.perk("alpha"):
+		count = mini(count + 1, _pack_size(u) - minions(u))
 	for i in count:
 		if units.size() > 24:
 			return
@@ -960,6 +995,7 @@ func _apply(u: Unit, s: Dictionary, x: Unit, origin: Vector3) -> void:
 	var crit := false
 	var saved := false
 	var adv := 0
+	var slowed := x.has("slow")
 	if s.kind == "hit":
 		var o := odds(u, s, x, u.position)
 		adv = o.adv
@@ -967,7 +1003,7 @@ func _apply(u: Unit, s: Dictionary, x: Unit, origin: Vector3) -> void:
 		if adv != 0:
 			var r2 := d(20)
 			r = maxi(r, r2) if adv > 0 else mini(r, r2)
-		crit = r >= (19 if u.perk("keen") else 20)
+		crit = r >= crit_at(u, x)
 		var miss: bool = r == 1 or (not crit and r + o.to_hit < o.armor)
 		if hud:
 			hud.settle(x, r, "%d%+d 對 %d" % [r, o.to_hit, o.armor], -1 if miss else int(crit), Marks.TEAM[u.team])
@@ -976,6 +1012,11 @@ func _apply(u: Unit, s: Dictionary, x: Unit, origin: Vector3) -> void:
 			pop(x, "未命中", Color("c4c0b8"))
 			if fx:
 				fx.miss(x)
+			if x.perk("riposte") and x.reaction and x.alive() and not x.has("stun") and s.has("weapon") and Arena.flat(u.position, x.position) <= 2.6:
+				x.reaction = false
+				pop(x, "還擊", Color("ffb86b"))
+				x.face(u.position)
+				_apply(x, Data.resolve(x, Data.attack(x), "attack"), u, x.position)
 			return
 		say("　擲出 %d%+d，對上防禦 %d：%s" % [r, o.to_hit, o.armor, "[color=#ffd24a]重擊！[/color]" if crit else "命中"])
 	elif s.kind == "save":
@@ -990,13 +1031,19 @@ func _apply(u: Unit, s: Dictionary, x: Unit, origin: Vector3) -> void:
 		var amount: int = dice(s.n, s.d) + (0 if s.has("raw") else u.lvl + x.max_hp / 10)
 		if s.has("item") and u.perk("alchemist"):
 			amount *= 2
+		if x.perk("debt"):
+			amount /= 2
+		if not s.has("item"):
+			amount += u.cure
+			if u.perk("overflow"):
+				x.temp = maxi(x.temp, mini(20, amount - (x.max_hp - x.hp)))
 		mend(x, amount, u)
 		if u.perk("grace") and not s.has("item"):
 			x.temp = maxi(x.temp, 6 + u.lvl)
 	elif s.n > 0:
 		var parts := _damage_parts(u, s, x, u.position)
 		var twice := 2 if crit else 1
-		var sum: float = dice(s.n * twice, s.d) + parts.flat
+		var sum: float = dice(s.n * twice, s.d) + parts.flat + (u.crit if crit else 0)
 		for e in parts.extra:
 			sum += dice(e[0] * twice, e[1])
 		if can_sneak(u, s, x, adv):
@@ -1013,6 +1060,8 @@ func _apply(u: Unit, s: Dictionary, x: Unit, origin: Vector3) -> void:
 		var dealt := hurt(x, int(sum), u, "重擊" if crit else "", s.elem)
 		if crit and u.perk("storm"):
 			_arc(u, x)
+		if s.has("weapon"):
+			u.used.erase("walked")
 		if s.has("drain"):
 			mend(u, dealt / 2, u)
 		if s.has("weapon") and dealt > 0 and u.alive():
@@ -1021,12 +1070,18 @@ func _apply(u: Unit, s: Dictionary, x: Unit, origin: Vector3) -> void:
 				u.hp = mini(u.max_hp, u.hp + back)
 			if x.perk("thorns") and not is_ranged(s):
 				hurt(u, 5 + x.lvl, null, "荊棘")
+			if u.perk("judgement"):
+				var hurt_ones := units.filter(func(y): return y.team == u.team and y.alive() and y.hp < y.max_hp and Arena.flat(y.position, u.position) <= 5.0)
+				if hurt_ones:
+					mend(hurt_ones.reduce(func(a, b): return a if a.hp * b.max_hp <= b.hp * a.max_hp else b), dealt / 3, u)
 			if x.alive():
 				_on_hit(u, x)
 		if x.alive() and s.elem == "fire" and u.perk("pyro"):
 			afflict(x, "burn", 2, u)
 		if x.alive() and u.perk("chill"):
 			afflict(x, "slow", 1, u)
+		if x.alive() and slowed and not x.boss and u.perk("shatter"):
+			afflict(x, "rooted", 1, u)
 	if saved or not x.alive():
 		return
 	if s.has("temp") and (x == u or x.team == u.team):
@@ -1059,6 +1114,8 @@ func _on_hit(u: Unit, x: Unit) -> void:
 		afflict(x, "burn", 2, u)
 	if u.perk("frost"):
 		afflict(x, "slow", 1, u)
+	if u.perk("firebrand"):
+		add_surface("fire", x.position, 1.0, 2, u.team)
 
 
 func afflict(x: Unit, id: String, turns: int, by: Unit) -> void:
@@ -1117,6 +1174,10 @@ func _push(origin: Vector3, x: Unit, dist: float, by: Unit) -> void:
 	if by.perk("crusher") and Arena.flat(from, to) < dist - 0.7 and x.alive():
 		say("　%s 撞上障礙！" % x.title)
 		hurt(x, dice(2, 6) + by.lvl, by, "撞擊")
+	if by.perk("landslide"):
+		for y in foes_of(by):
+			if y != x and Arena.flat(y.position, to) <= 2.2:
+				hurt(y, dice(2, 6) + by.lvl, by, "撞擊")
 	_land(x, from)
 
 
@@ -1143,6 +1204,11 @@ func hurt(x: Unit, amount: int, by: Unit, why: String, elem := "phys") -> int:
 		say("　%s 免疫%s傷害" % [x.title, Data.ELEMS[elem].name])
 		return 0
 	amount = maxi(1, amount)
+	if amount > 1 and x.perk("soulchain"):
+		var pets := units.filter(func(y): return y.owner_unit == x and y.alive())
+		if pets:
+			hurt(pets[0], amount / 2, by, "分擔", elem)
+			amount -= amount / 2
 	var absorbed := mini(x.temp, amount)
 	x.temp -= absorbed
 	var before := x.hp
@@ -1161,6 +1227,8 @@ func hurt(x: Unit, amount: int, by: Unit, why: String, elem := "phys") -> int:
 		hud.sting(float(before - x.hp) / x.max_hp)
 	if by and by != x:
 		by.tally.dmg += amount
+		if x.perk("martyr") and by.team != x.team and amount > 2:
+			hurt(by, amount / 3, null, "反彈", elem)
 	if x.alive():
 		if x.boss and x.hp * 2 < x.max_hp and not x.has("enrage"):
 			x.status["enrage"] = 1
@@ -1232,6 +1300,7 @@ func _fall(x: Unit, by: Unit) -> void:
 		pop(x, "失去指揮", Color("8df0a0"), true)
 	if x.team == 1 and x.wits > 2 and winner() < 0:
 		_panic()
+	var had := x.status.duplicate()
 	x.status.clear()
 	x.temp = 0
 	x.refresh_pose()
@@ -1248,6 +1317,8 @@ func _fall(x: Unit, by: Unit) -> void:
 		for y in units:
 			if y.alive() and y.team != x.team and y.perk("soulfeast") and y.sp < y.max_sp:
 				y.sp += 1
+	if x.team != 2:
+		_last_gasp(x, had)
 	if fx and (x.team != 0 or x.owner_unit):
 		fx.death(x)
 		if x.team == 1:
@@ -1258,9 +1329,29 @@ func _fall(x: Unit, by: Unit) -> void:
 		_boom(x.position, BOOM_R, 3, by)
 
 
+## 傳奇裝備：敵人帶著某種狀態倒下時的連鎖
+func _last_gasp(x: Unit, had: Dictionary) -> void:
+	var heirs := foes_of(x)
+	if heirs.is_empty():
+		return
+	var near := foes_of(heirs[0])
+	if had.has("poison") and heirs.any(func(y): return y.perk("plague")):
+		for y in near:
+			if Arena.flat(y.position, x.position) <= 5.0:
+				afflict(y, "poison", 3, null)
+	if had.has("hex"):
+		for y in heirs.filter(func(z): return z.perk("whisper")):
+			y.sp = mini(y.max_sp, y.sp + 1)
+			if near:
+				afflict(near.reduce(func(a, b): return a if Arena.flat(a.position, x.position) <= Arena.flat(b.position, x.position) else b), "hex", 3, y)
+	if had.has("burn") and heirs.any(func(y): return y.perk("inferno")):
+		add_surface("fire", x.position, 1.6, 2, heirs[0].team)
+		_boom(x.position, 2.5, 2, null)
+
+
 func ability_list(u: Unit) -> Array:
 	var out := [Data.resolve(u, Data.attack(u), "attack")]
-	for k in u.skills:
+	for k in u.arts():
 		out.append(Data.resolve(u, Data.SKILLS[k], k))
 	for k in Data.COMMON:
 		if (u.owner_unit or u.team == 1) and k != "shove":
@@ -1271,6 +1362,8 @@ func ability_list(u: Unit) -> Array:
 			if items.get(k, 0) > 0:
 				var s := Data.resolve(u, Data.ITEMS[k], k)
 				s.item = k
+				if u.perk("bandolier") and not u.used.has("bandolier"):
+					s.cost = ""
 				out.append(s)
 	if mod == "fog":
 		for s in out:

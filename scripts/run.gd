@@ -5,10 +5,11 @@ extends RefCounted
 const CAMP_EVERY := 3
 const PATH_LEVEL := 2
 const REROLL_PRICE := 20
-const WEAR_MAX := 3 # 每人最多戴幾件飾品
+const SHOP_SIZE := 6
 const SAVE_VERSION := 1
 const HERO_FIELDS := ["title", "lvl", "max_hp", "max_sp", "ac", "hit", "dmg", "init", "save", "speed", "leech",
-	"skills", "weapon_lv", "armor_lv", "trinkets", "perks", "path", "tally", "mastery"]
+	"skills", "weapon_lv", "armor_lv", "gear", "perks", "path", "tally", "mastery",
+	"crit", "start_temp", "shove_far", "cure", "area", "reach"]
 const EXTRA_FIELDS := ["difficulty", "stash", "contracts", "boons", "boon_offers"] # 舊存檔沒有這些，讀不到就用預設
 
 static var save_path := "user://save.dat" # 測試會改成別的檔，不碰玩家存檔
@@ -19,8 +20,9 @@ var party: Array[Unit] = []
 var gold := 60
 var items := {"heal": 2, "ether": 0, "bomb": 1, "oil": 1, "haste": 0, "scroll": 0}
 var round_no := 0 # 已打贏的場數
-var offers: Array = [] # 本次營地販售的飾品
-var stash: Array = [] # 打贏得到、還沒裝備的飾品
+var offers: Array = [] # 本次營地販售的裝備
+var stash: Array = [] # 背包：還沒穿上的裝備
+var loot: Array = [] # 剛打贏的這場掉了什麼，只給畫面看
 var boons: Array = [] # 已得到的祝福
 var boon_offers: Array = [] # 等著三選一的祝福
 var points := {} # 每位英雄尚未使用的升級點
@@ -97,13 +99,16 @@ func win(contract := {}, feats := []) -> bool:
 	round_no += 1
 	gold += prize(contract) + tips(contract, feats)
 	var m: String = contract.get("mod", "none")
+	loot = [roll_gear(2 if m == "boss" else 0)]
+	stash.append(loot[0])
 	if Data.MODS[m].has("prize") or m == "boss":
-		stash.append(_roll_trinkets(1)[0])
+		loot.append(roll_gear(1))
+		stash.append(loot[1])
 	if round_no % CAMP_EVERY == 0:
 		for u in party:
 			u.level_up()
 			points[u] = 1
-		offers = _roll_trinkets(4)
+		_stock()
 		_roll_boons()
 		make_contracts()
 		return true
@@ -119,7 +124,7 @@ func win(contract := {}, feats := []) -> bool:
 
 ## 這場實際拿到的金幣
 func prize(contract: Dictionary) -> int:
-	return roundi(contract.get("gold", Data.gold_for(round_no)) * (1.3 if boons.has("fame") else 1.0))
+	return roundi(contract.get("gold", Data.gold_for(round_no)) * (1.3 if boons.has("fame") else 1.0) * (1.25 if party.any(func(u): return u.perk("miser")) else 1.0))
 
 
 ## 觀眾為精彩打法多給的錢
@@ -148,12 +153,63 @@ func take_boon(id: String) -> void:
 		u.refill()
 
 
-func _roll_trinkets(count: int) -> Array:
-	var pool := Data.TRINKETS.keys().filter(func(k): return Settings.open(Data.TRINKETS[k]) and Data.TRINKETS[k].tier <= 1 + round_no / 3)
-	var out := []
-	for i in count:
-		out.append(pool.pop_at(rng.randi() % pool.size()))
-	return out
+## 抽一件裝備。floor 是最低稀有度；武器只出隊伍用得到的，已經有的傳奇不會再出
+func roll_gear(least := 0) -> Dictionary:
+	var odds := [maxi(15, 60 - 5 * round_no), 30, 8 + 2 * round_no, 3 + round_no]
+	for i in least:
+		odds[i] = 0
+	var rare := rng.rand_weighted(PackedFloat32Array(odds))
+	var team := party.map(func(u): return u.cls)
+	var g := {"slot": Data.SLOTS.keys()[rng.randi() % Data.SLOTS.size()], "rare": rare, "mods": {}, "perk": "", "legend": "", "cls": ""}
+	if rare == 3:
+		var have := []
+		for x in stash + offers:
+			have.append(x.legend)
+		for u in party:
+			for x in u.gear.values():
+				have.append(x.legend)
+		var pool := Data.LEGENDS.keys().filter(func(k): return not have.has(k) and (not Data.LEGENDS[k].has("cls") or team.has(Data.LEGENDS[k].cls)))
+		if pool.is_empty():
+			g.rare = 2
+		else:
+			g.legend = pool[rng.randi() % pool.size()]
+			var l: Dictionary = Data.LEGENDS[g.legend]
+			g.slot = l.slot
+			g.cls = l.get("cls", "")
+			g.perk = l.get("perk", "")
+			g.mods = l.get("mods", {}).duplicate()
+	if g.slot == "weapon" and g.cls == "":
+		g.cls = team[rng.randi() % team.size()]
+	var kind: Dictionary = Data.SLOTS[g.slot]
+	if g.rare == 2:
+		var perks := fresh(g, "perk")
+		g.perk = perks[rng.randi() % perks.size()]
+	for i in Data.RARES[g.rare].stats:
+		var stats := fresh(g)
+		var k: String = stats[rng.randi() % stats.size()]
+		g.mods[k] = _roll_value(k, rng.rand_weighted(PackedFloat32Array(Data.tier_odds(k, round_no))))
+	return g
+
+
+## 這件裝備還抽得到哪些詞條，已經有的不算；k 是 "perk" 就列特效
+func fresh(g: Dictionary, k := "") -> Array:
+	var kind: Dictionary = Data.SLOTS[g.slot]
+	if k == "perk":
+		return kind.perks.filter(func(x): return x != g.perk and Settings.open(Data.GATED.get(x, {})))
+	var far: bool = g.slot == "weapon" and Data.CLASSES[g.cls].atk[2] > 2.5
+	return (kind.stats + (["reach"] if far else [])).filter(func(x): return not g.mods.has(x))
+
+
+## at 是 STATS 裡 t 的第幾格，0 就是 T1
+func _roll_value(k: String, at: int) -> Variant:
+	var v: Array = Data.STATS[k].t[at]
+	return snappedf(rng.randf_range(v[0], v[1]), 0.1) if v[0] is float else rng.randi_range(v[0], v[1])
+
+
+func _stock() -> void:
+	offers = []
+	for i in SHOP_SIZE:
+		offers.append(roll_gear())
 
 
 # ---------- 升級 ----------
@@ -251,56 +307,150 @@ func buy_item(id: String) -> void:
 		items[id] += 1
 
 
-func can_wear(u: Unit, id: String) -> bool:
-	return not (Data.TRINKETS[id].has("perk") and u.perk(Data.TRINKETS[id].perk))
+## 鐵匠改裝：k 是數值詞條或 "perk"，up 是升一級，否則重骰成別種。
+## 第一次改哪條，這件以後就只能改那條（g.fix）；g.works 是改過幾次，越改越貴
+static func work_price(g: Dictionary, up: bool) -> int:
+	var n: int = g.get("works", 0)
+	return 50 + 40 * n if up else 30 + 20 * n
 
 
-func is_full(u: Unit) -> bool:
-	return u.trinkets.size() >= WEAR_MAX
+## 不能改的原因，可以改就是空字串；不看錢夠不夠
+func work_block(g: Dictionary, k: String, up: bool) -> String:
+	if g.get("fix", k) != k:
+		return "已選定別條"
+	if k == "perk":
+		return "特效沒有級別" if up else "獨特效果不能改" if g.legend else "" if g.perk else "沒有特效"
+	var t := Data.tier(g, k) if g.mods.has(k) else 0
+	if t == 0:
+		return "固定數值不能改"
+	if not up:
+		return ""
+	if t == 1:
+		return "已是最高級"
+	var need := Data.tier_round(k, t - 1)
+	return "" if round_no >= need else "打贏 %d 場後開放" % need
 
 
-## 戴滿時換下 out。生命只加上限、不補血，不然反覆穿脫就能免費治療
-func _wear(u: Unit, id: String, out: String) -> void:
-	if is_full(u):
-		_take_off(u, out)
-	var t: Dictionary = Data.TRINKETS[id]
-	u.trinkets.append(id)
-	if t.has("perk"):
-		u.perks.append(t.perk)
+func work(g: Dictionary, k: String, up: bool) -> bool:
+	var who := party.filter(func(u): return _find(u.gear.values(), g) >= 0)
+	if (who.is_empty() and _find(stash, g) < 0) or work_block(g, k, up) or not pay(work_price(g, up)):
+		return false
+	if who: # 先脫下舊數值，改完再穿回去
+		_apply_gear(who[0], g, -1)
+	var now := k
+	if k == "perk":
+		var perks := fresh(g, "perk")
+		g.perk = perks[rng.randi() % perks.size()]
+	elif up:
+		g.mods[k] = _roll_value(k, Data.tier(g, k) - 2)
 	else:
-		u.set(t.stat, u.get(t.stat) + t.v)
+		var stats := fresh(g)
+		now = stats[rng.randi() % stats.size()]
+		var mods := {} # 重建一份，新詞條才會留在原本的位置，名字也跟著對
+		for x in g.mods:
+			if x == k:
+				mods[now] = _roll_value(now, rng.rand_weighted(PackedFloat32Array(Data.tier_odds(now, round_no))))
+			else:
+				mods[x] = g.mods[x]
+		g.mods = mods
+	g.fix = now
+	g.works = g.get("works", 0) + 1
+	if who:
+		_apply_gear(who[0], g, 1)
+		who[0].refill() # 只有營地能改裝，本來就是滿的
+	return true
 
 
-## 換下來的放回戰利品，可以再給別人
-func _take_off(u: Unit, id: String) -> void:
-	var t: Dictionary = Data.TRINKETS[id]
-	u.trinkets.erase(id)
-	stash.append(id)
-	if t.has("perk"):
-		u.perks.erase(t.perk) # 只拿掉一份，流派或祝福給的同名效果還在
-	else:
-		u.set(t.stat, u.get(t.stat) - t.v)
-		u.hp = mini(u.hp, u.max_hp)
-		u.sp = mini(u.sp, u.max_sp)
+## 找同一件，不是找內容一樣的：兩件相同的裝備若認錯，改一件會連另一件一起變
+static func _find(list: Array, g: Dictionary) -> int:
+	for i in list.size():
+		if is_same(list[i], g):
+			return i
+	return -1
 
 
-## 戴滿時要用 out 指定換下哪一件，沒指定就不會成交
-func buy_trinket(u: Unit, id: String, out := "") -> void:
-	if offers.has(id) and can_wear(u, id) and (not is_full(u) or u.trinkets.has(out)) and pay(Data.TRINKETS[id].price):
-		offers.erase(id)
-		_wear(u, id, out)
-		u.refill()
+func can_wear(u: Unit, g: Dictionary) -> bool:
+	return g.cls == "" or g.cls == u.cls
 
 
-func take_stash(u: Unit, id: String, out := "") -> void:
-	if stash.has(id) and can_wear(u, id) and (not is_full(u) or u.trinkets.has(out)):
-		stash.erase(id)
-		_wear(u, id, out)
+## 這件裝備能放的欄位；戒指有兩格
+static func slots_for(g: Dictionary) -> Array:
+	return ["ring1", "ring2"] if g.slot == "ring" else [g.slot]
+
+
+## 還空著的欄位，沒有就是空字串
+func free_slot(u: Unit, g: Dictionary) -> String:
+	for k in slots_for(g):
+		if not u.gear.has(k):
+			return k
+	return ""
+
+
+## 從背包穿上；at 空著就挑空欄，都滿了換第一格。換下的回背包
+func wear(u: Unit, g: Dictionary, at := "") -> void:
+	if at == "":
+		at = free_slot(u, g)
+		if at == "":
+			at = slots_for(g)[0]
+	if _find(stash, g) < 0 or not can_wear(u, g) or not slots_for(g).has(at):
+		return
+	take_off(u, at)
+	stash.remove_at(_find(stash, g))
+	u.gear[at] = g
+	_apply_gear(u, g, 1)
+
+
+func take_off(u: Unit, at: String) -> void:
+	if not u.gear.has(at):
+		return
+	var g: Dictionary = u.gear[at]
+	u.gear.erase(at)
+	stash.append(g)
+	_apply_gear(u, g, -1)
+
+
+## 只加生命與能量上限、不補滿，不然反覆穿脫就能免費恢復
+static func _apply_gear(u: Unit, g: Dictionary, way: int) -> void:
+	for k in g.mods:
+		u.set(k, u.get(k) + g.mods[k] * way)
+	if g.perk:
+		if way > 0:
+			u.perks.append(g.perk)
+		else:
+			u.perks.erase(g.perk) # 只拿掉一份，流派或祝福給的同名效果還在
+	u.hp = mini(u.hp, u.max_hp)
+	u.sp = mini(u.sp, u.max_sp)
+
+
+## 買來先放背包；u 的那一欄還空著就直接穿上
+func buy_gear(u: Unit, g: Dictionary) -> void:
+	if _find(offers, g) >= 0 and pay(Data.gear_price(g)):
+		offers.remove_at(_find(offers, g))
+		stash.append(g)
+		if can_wear(u, g) and free_slot(u, g):
+			wear(u, g)
+			u.refill()
+
+
+func sell_price(g: Dictionary) -> int:
+	return Data.gear_price(g) / 4
+
+
+func sell(g: Dictionary) -> void:
+	if _find(stash, g) >= 0:
+		stash.remove_at(_find(stash, g))
+		gold += sell_price(g)
+
+
+static func _old_trinket(id: String) -> Dictionary:
+	var t: Array = Data.OLD_TRINKETS[id]
+	var stat := t.size() > 2
+	return {"slot": t[0], "rare": 1 if stat else 2, "mods": {t[1]: t[2]} if stat else {}, "perk": "" if stat else t[1], "legend": "", "cls": ""}
 
 
 func reroll() -> void:
 	if pay(REROLL_PRICE):
-		offers = _roll_trinkets(4)
+		_stock()
 
 
 # ---------- 存檔：在營地與選挑戰時存，戰鬥中不存 ----------
@@ -337,8 +487,9 @@ static func restore() -> Run:
 			or not data.has_all(["gold", "items", "round_no", "offers", "heroes"]) or data.heroes.is_empty():
 		return null
 	for h in data.heroes:
-		if not Data.CLASSES.has(h.get("cls")) or not h.has_all(["title", "lvl", "max_hp", "skills", "trinkets", "points"]) \
-				or not Data.SKILLS.has_all(h.skills) or not Data.TRINKETS.has_all(h.trinkets):
+		if not Data.CLASSES.has(h.get("cls")) or not h.has_all(["title", "lvl", "max_hp", "skills", "points"]) \
+				or not Data.SKILLS.has_all(h.skills) \
+				or not h.get("gear", {}).values().all(Data.gear_ok) or not Data.OLD_TRINKETS.has_all(h.get("trinkets", [])):
 			return null
 	var r := Run.new()
 	r.rng.randomize()
@@ -349,6 +500,8 @@ static func restore() -> Run:
 	for k in EXTRA_FIELDS:
 		if data.has(k):
 			r.set(k, data[k])
+	r.stash = r.stash.map(func(k): return _old_trinket(k) if Data.OLD_TRINKETS.has(k) else k).filter(Data.gear_ok)
+	r.offers = r.offers.filter(Data.gear_ok)
 	r.boons = r.boons.filter(func(k): return Data.BOONS.has(k))
 	r.boon_offers = r.boon_offers.filter(func(k): return Data.BOONS.has(k))
 	for h in data.heroes:
@@ -359,8 +512,12 @@ static func restore() -> Run:
 		for k in u.mastery.keys(): # 改版後不存在的路線就當沒選
 			if not Data.SKILLS.has(k) or not Data.masteries(k).has(u.mastery[k]):
 				u.mastery.erase(k)
-		while u.trinkets.size() > WEAR_MAX: # 舊存檔沒有上限：留最後拿到的，其餘退回戰利品
-			r._take_off(u, u.trinkets[0])
+		for k in h.get("trinkets", []): # 舊存檔的飾品換成同效果的裝備，欄位滿了就放背包
+			var g := _old_trinket(k)
+			_apply_gear(u, g, -1)
+			r.stash.append(g)
+			if r.free_slot(u, g):
+				r.wear(u, g)
 		u.refill()
 		u.hp = clampi(h.get("hp", u.max_hp), 1, u.max_hp)
 		u.sp = clampi(h.get("sp", u.max_sp), 0, u.max_sp)

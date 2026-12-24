@@ -34,7 +34,14 @@ var res := {}
 var path := "" # 流派
 var weapon_lv := 0
 var armor_lv := 0
-var trinkets: Array = []
+var gear := {} # 欄位（Data.WORN）-> 裝備
+# 只有裝備會給的數值
+var crit := 0
+var start_temp := 0
+var shove_far := 0
+var cure := 0
+var area := 0.0
+var reach := 0
 var tally := {"dmg": 0, "heal": 0, "kills": 0, "taken": 0}
 
 var boss := false
@@ -98,9 +105,10 @@ static func _click_body(u: Unit) -> StaticBody3D:
 func scale_to(round_no: int, hard: Dictionary) -> void:
 	var l := (round_no - 1) / 3
 	lvl = 1 + l
-	max_hp = maxi(1, roundi(max_hp * (1.0 + 0.11 * (round_no - 1)) * hard.hp))
-	hit += l + hard.hit
-	dmg += l + hard.dmg
+	var late := maxi(0, round_no - 10) # 英雄九格裝備穿滿後長得比固定成長快，後期要加速才追得上
+	max_hp = maxi(1, roundi(max_hp * (1.0 + 0.11 * (round_no - 1) + 0.012 * late * late) * hard.hp))
+	hit += l + late / 3 + hard.hit
+	dmg += l + late / 3 + hard.dmg
 	save += l
 	ac += l / 2
 	refill()
@@ -158,6 +166,24 @@ func has(id: String) -> bool:
 	return status.has(id)
 
 
+## 會用的技能，含傳奇裝備附的
+func arts() -> Array:
+	var out := skills.duplicate()
+	for g in gear.values():
+		var id: String = Data.LEGENDS[g.legend].get("skill", "") if g.legend else ""
+		if id and not out.has(id):
+			out.append(id)
+	return out
+
+
+## 不重複的被動，給畫面列說明用
+func traits() -> Array:
+	var out := {}
+	for k in perks:
+		out[k] = true
+	return out.keys()
+
+
 func perk(id: String) -> bool:
 	return perks.has(id)
 
@@ -176,7 +202,7 @@ func dc() -> int:
 
 func begin_turn(first: bool) -> void:
 	action = 1 + int(has("haste")) + int(has("enrage")) + int(first and perk("firstmover"))
-	bonus = 1
+	bonus = 1 + int(perk("twin"))
 	reaction = true
 	for k in used.keys():
 		if not k.begins_with("battle_"):
