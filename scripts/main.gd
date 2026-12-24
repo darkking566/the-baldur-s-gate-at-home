@@ -719,6 +719,16 @@ func _contract(to: Node, c: Dictionary) -> void:
 	var d := _label(v, m.desc + ("半血時%s：%s。" % [Data.PHASES[c.foes[0]].name, Data.PHASES[c.foes[0]].desc] if c.mod == "boss" and Data.PHASES.has(c.foes[0]) else "") + ("　有 %d 名精英。" % c.elites if c.elites > 0 and c.mod != "elite" else ""), 15)
 	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var team := Data.squad_in(c.foes)
+	if team:
+		_label(v, "%s：%s" % [Data.SQUADS[team].name, Data.SQUADS[team].desc], 15, Look.GOLD).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if c.get("tactic", ""): # 舊存檔的挑戰沒有這個
+		var tac: Dictionary = Data.TACTICS[c.tactic]
+		var h := _hbox(v, 6)
+		h.alignment = BoxContainer.ALIGNMENT_CENTER
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pic(h, Look.icon(tac.icon), 20, Color("ffb347"))
+		_label(h, "敵隊戰術．%s：%s" % [tac.name, tac.desc], 15, Color("ffb347"))
 	var g := _hbox(v, 6)
 	g.alignment = BoxContainer.ALIGNMENT_CENTER
 	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1258,7 +1268,7 @@ func _choice(to: Node, title: String, names: Array, now: int, action: Callable) 
 			b.add_theme_stylebox_override("normal", Look.picked())
 
 
-const HELP := {"turn": ["回合", "hourglass"], "hit": ["命中", "target"], "place": ["站位", "boot"], "ground": ["地面", "flames"], "status": ["狀態", "venom"], "feat": ["打賞", "coin"]}
+const HELP := {"turn": ["回合", "hourglass"], "hit": ["命中", "target"], "place": ["站位", "boot"], "ground": ["地面", "flames"], "status": ["狀態", "venom"], "tactic": ["戰術", "banner"], "feat": ["打賞", "coin"]}
 var help_tab := "turn"
 
 
@@ -1311,7 +1321,7 @@ func show_help() -> void:
 			_tip(grid, "push", orange, "推下去", "把敵人推下高台會摔傷並倒地，也能推進火裡或毒霧裡。")
 			_tip(grid, "bomb", Color("ff8a6a"), "火藥桶", "被打破就爆炸，敵我都會受傷。引敵人過去，自己離遠一點。")
 			_tip(grid, "fire", Color("ff8a6a"), "地面會連鎖", "油漬和毒霧碰到火都會燒起來。")
-			_tip(grid, "banner", Color("ffb347"), "先打指揮官", "聰明的敵人會下令圍攻。打倒或打暈頭上有旗子的，命令就失效。")
+			_tip(grid, "banner", Color("ffb347"), "先打指揮官", "聰明的敵人會下令圍攻。打倒或打暈頭上有旗子的，命令就失效。最後一個倒下時，憑本能的會潰逃或發狂。")
 			_tip(grid, "eye", Look.BLUE, "看穿敵人", "游標移到敵人身上，看牠是憑本能、懂戰術，還是會指揮。")
 		"ground":
 			_lead(body, "技能和道具會改變地面，有些競技場本來就有。除了聖域都不分敵我，站位前先看清楚。")
@@ -1334,6 +1344,13 @@ func show_help() -> void:
 				var l := _rich(h, "[color=#%s][font_size=18]%s[/font_size][/color]\n%s" % [bad.to_html(false), x.name, x.desc], 15)
 				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				l.custom_minimum_size.x = 290
+		"tactic":
+			_lead(body, "敵隊每場有自己的打法，選挑戰時就看得到。憑本能的敵人不會照做。")
+			body.add_child(grid)
+			for k in Data.TACTICS:
+				var x: Dictionary = Data.TACTICS[k]
+				_tip(grid, x.icon, Color("ffb347"), "%s：%s" % [x.name, x.desc.trim_suffix("。")], x.tip)
+			_tip(grid, "eye", Look.BLUE, "指揮官會看你的打法", "常用範圍技，他會叫人散開；有人快倒了，他會叫全部壓上。")
 		"feat":
 			_lead(body, "打得精彩，觀眾會多給獎金。每種每場算一次，可以一起拿。")
 			body.add_child(grid)

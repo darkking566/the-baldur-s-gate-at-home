@@ -25,6 +25,8 @@ func _run() -> void:
 		feats()
 		wits()
 		tactics()
+		team_plans()
+		leaders()
 		autoplay()
 		masteries()
 		unlocks()
@@ -312,12 +314,14 @@ func feats() -> void:
 
 ## 智力分級：指揮、命令失效、挑位置、拉開距離
 func wits() -> void:
+	var backed := 0
 	for id in Data.ENEMIES:
 		ok(Data.WITS.has(Data.ENEMIES[id].get("wits", 2)), "智力有對應說明：" + id)
 	for i in 10:
 		var run := Run.new()
 		run.recruit(["fighter", "ranger", "wizard", "cleric"])
 		var b := make_battle(i, run.party, 4, {}, {"theme": "sand", "foes": ["shaman", "archer", "skeleton", "warden"]})
+		b.turn_no = 3 # 開場謹慎的會先叫弓手上高台
 		b.surfaces.clear()
 		var foes := b.units.filter(func(x): return x.team == 1)
 		var boss: Unit = foes[0]
@@ -351,7 +355,8 @@ func wits() -> void:
 		var gap := Arena.flat(bow.position, run.party[0].position)
 		var high := bow.position.y > Battle.LEDGE # 在高台上留著占高地也合理
 		Brain._fall_back(b, bow)
-		ok((high or Arena.flat(bow.position, run.party[0].position) > gap + 0.9) and bow.move >= -0.01, "遠程打完會拉開距離")
+		backed += int(high or Arena.flat(bow.position, run.party[0].position) > gap + 0.9)
+		ok(bow.move >= -0.01, "後退不會超過移動力")
 		# 挑過的位置不會比原本差，也真的能出手
 		bow.position = b.arena.nearest_free(Vector3(0, 0, -5), [])
 		bow.begin_turn(false)
@@ -367,6 +372,7 @@ func wits() -> void:
 			b.remove_child(x)
 		b.free()
 		run.dispose()
+	ok(backed >= 8, "遠程打完多半會拉開距離，除非退後更危險：%d / 10" % backed)
 
 
 ## 懂戰術的 AI：範圍技多炸幾個、先鋪墊、借高台、開場不送頭
@@ -464,6 +470,168 @@ func autoplay() -> void:
 		b.remove_child(x)
 	b.free()
 	run.dispose()
+
+
+## 敵隊戰術：抽得到、只有聽得懂的照做、五種打法各自看得出來
+func team_plans() -> void:
+	ok(Run.tactics_for(["wolf", "wolf", "skeleton"]).is_empty(), "全是憑本能的不會有戰術")
+	ok(not Run.tactics_for(["orc", "orc", "wolf"]).has("kite"), "沒有遠程不會抽到消耗")
+	for k in Data.TACTICS:
+		ok(ResourceLoader.exists("res://icons/%s.svg" % Data.TACTICS[k].icon), "戰術圖示存在：" + k)
+	var seen := {}
+	for i in 30:
+		var r := Run.new()
+		r.rng.seed = i
+		r.recruit(["fighter", "ranger", "wizard", "cleric"])
+		r.make_contracts()
+		ok(r.contracts[0].tactic == "", "第一場先不出戰術")
+		r.round_no = 4
+		r.make_contracts()
+		var got: Array = r.contracts.map(func(c): return c.tactic).filter(func(k): return k != "")
+		for k in got:
+			ok(got.count(k) == 1, "三張合約的戰術不重複")
+			seen[k] = true
+		r.dispose()
+	ok(seen.size() == Data.TACTICS.size(), "每種戰術都抽得到")
+	for i in 10:
+		for k in Data.TACTICS:
+			var run := Run.new()
+			run.recruit(["fighter", "ranger", "wizard", "cleric"])
+			var b := make_battle(i, run.party, 4, {}, {"theme": "night", "tactic": k, "foes": ["orc", "archer", "wolf", "orc"]})
+			var foes := b.units.filter(func(x): return x.team == 1)
+			var orc: Unit = foes[0]
+			b.turn_no = 1
+			ok(Brain._tactic(b, orc) == k and Brain._tactic(b, foes[2]) == "" and Brain._tactic(b, run.party[0]) == "", "只有聽得懂的敵人照做")
+			if k == "hunt":
+				ok(Brain._wanted(b, orc, run.party[2]) > 0 and Brain._wanted(b, orc, run.party[0]) == 0, "獵殺後排盯上法師，不盯戰士")
+			elif k == "kite":
+				ok(Brain._post(b, orc).is_finite() and not Brain._post(b, foes[1]).is_finite(), "消耗時近戰護著弓手")
+			elif k == "rush":
+				orc.begin_turn(true)
+				var gap := Arena.flat(orc.position, run.party[0].position)
+				Brain._advance(b, orc)
+				ok(Arena.flat(orc.position, run.party[0].position) < gap - orc.speed, "速攻第一回合就衝")
+			else:
+				var post := Brain._post(b, orc)
+				ok(post.is_finite(), "有陣地可守：" + k)
+				for n in 3:
+					orc.begin_turn(false)
+					Brain._advance(b, orc)
+				ok(Arena.flat(orc.position, post) < 6.0, "會到陣地待著：%s %.1f" % [k, Arena.flat(orc.position, post)])
+				b._waver()
+				ok(b.tactic == k, "沒被打痛就繼續守")
+				b.turn_no = 6
+				b._waver()
+				ok(b.tactic == "", "拖太久會衝出來")
+			for x in run.party:
+				b.remove_child(x)
+			b.free()
+			run.dispose()
+
+
+## 固定搭配、指揮官個性、看打法應變、士氣
+func leaders() -> void:
+	var rng := RandomNumberGenerator.new()
+	var met := {}
+	for n in range(1, 25):
+		for i in 60:
+			var foes := Data.wave(n, rng)
+			var cost: float = foes.reduce(func(sum, k): return sum + Data.ENEMIES[k].cost, 0.0)
+			ok(cost <= 3.6 + n * 0.55 + 0.01 and foes.size() <= 8, "固定搭配不超支")
+			ok(foes.all(func(k): return Data.ENEMIES[k].from <= n), "不會提早出現")
+			met[Data.squad_in(foes)] = true
+	for k in Data.SQUADS:
+		ok(met.has(k), "每支固定搭配都會出場：" + k)
+		ok(Data.TACTICS.has(Data.SQUADS[k].plan), "搭配的戰術存在：" + k)
+	ok(Data.squad_in(["wolf", "goblin"]) == "", "湊不齊就沒有隊名")
+	for k in Data.ENEMIES:
+		ok((Data.ENEMIES[k].get("wits", 2) == 3) == Data.ENEMIES[k].has("style"), "會指揮的都有個性：" + k)
+	var lit := 0
+	for i in 10:
+		var run := Run.new()
+		run.recruit(["fighter", "ranger", "wizard", "cleric"])
+		var b := make_battle(i, run.party, 4, {}, {"theme": "sand", "foes": ["bomber"]})
+		b.surfaces.clear()
+		var imp: Unit = b.units.filter(func(x): return x.team == 1)[0]
+		for x in b.units:
+			if x.team == 2:
+				x.hp = 0
+			elif x != imp:
+				x.position = Vector3(-14, 0, 0)
+		imp.position = b.arena.nearest_free(Vector3.ZERO, [])
+		run.party[0].position = b.arena.nearest_free(Vector3(0, 0, 9), [imp.position])
+		imp.begin_turn(false)
+		var said := []
+		b.logged.connect(func(t): said.append(t))
+		Brain.take_turn(b, imp)
+		var oil := said.find_custom(func(t): return "丟油瓶" in t)
+		var fire := said.find_custom(func(t): return "擲火把" in t)
+		lit += int(oil >= 0 and fire > oil)
+		for x in run.party:
+			b.remove_child(x)
+		b.free()
+		run.dispose()
+	ok(lit >= 7, "火藥哥布林先潑油再點火：%d / 10" % lit)
+	for i in 8:
+		for head in ["shaman", "warden", "necromancer"]:
+			var run := Run.new()
+			run.recruit(["fighter", "ranger", "wizard", "cleric"])
+			var b := make_battle(i, run.party, 4, {}, {"theme": "night", "foes": [head, "archer", "skeleton", "troll", "orc"]})
+			b.surfaces.clear()
+			b.turn_no = 3
+			var foes := b.units.filter(func(x): return x.team == 1)
+			var boss: Unit = foes[0]
+			var bow: Unit = foes[1]
+			b.blasts = 2
+			Brain._lead(b, boss)
+			ok(b.told().id == ("charge" if head == "warden" else "scatter"), "常用範圍技就叫人散開，好戰的不理：" + head)
+			if head != "warden":
+				ok(b.blasts == 0, "喊過就重新算")
+				var beside: Vector3 = boss.position + Vector3(1, 0, 0)
+				var alone := Vector3(0, 0, 9)
+				ok(Brain._toll(b, bow, PackedVector3Array([alone])) < Brain._toll(b, bow, PackedVector3Array([beside])), "散開時不愛擠在一起")
+			run.party[2].hp = 1
+			Brain._lead(b, boss)
+			ok(b.told().id == "charge" and b.told().target == run.party[2], "有人快倒就全部壓上")
+			ok(Brain._wanted(b, foes[2], run.party[2]) == 5.0, "壓上連笨的都聽得懂")
+			run.party[2].hp = run.party[2].max_hp
+			if head == "shaman":
+				foes[4].hp = 1
+				Brain._lead(b, boss)
+				ok(b.told().id == "regroup" and Brain._post(b, foes[4]) == boss.position and not Brain._post(b, bow).is_finite(), "只叫受傷的退回來")
+				foes[4].hp = foes[4].max_hp
+				b.turn_no = 1
+				Brain._lead(b, boss)
+				ok(b.told().id == "climb" and Brain._post(b, bow).y > 1.0 and not Brain._post(b, foes[4]).is_finite(), "開場叫弓手上高台")
+			run.party[0].position = b.arena.nearest_free(boss.position + Vector3(1.5, 0, 0), b.others(run.party[0]))
+			b.turn_no = 3
+			Brain._lead(b, boss)
+			ok((b.told().id == "guard") == (head == "necromancer"), "只有冷血的沒受傷就叫人擋：" + head)
+			# 士氣：最後一個指揮官倒下才慌
+			b._summon(boss, "shaman", 1)
+			b.hurt(boss, 999, run.party[0], "")
+			ok(not foes[2].has("rout"), "還有人指揮就不慌")
+			b.hurt(b.units[-1], 999, run.party[0], "")
+			ok(foes[2].has("rout") and foes[3].has("rage") and not bow.has("rout") and not foes[4].has("rout"), "骷髏潰逃、巨魔發狂，懂戰術的不受影響")
+			var bone: Unit = foes[2]
+			for x in run.party:
+				x.position = Vector3(0, 0, 9)
+			bone.position = b.arena.nearest_free(Vector3(0, 0, 5), b.others(bone))
+			bone.begin_turn(false)
+			var gap := Arena.flat(bone.position, run.party[0].position)
+			var hp: int = run.party.reduce(func(sum, x): return sum + x.hp, 0)
+			Brain.take_turn(b, bone)
+			ok(not bone.alive() or Arena.flat(bone.position, run.party[0].position) > gap, "潰逃會跑遠")
+			ok(hp == run.party.reduce(func(sum, x): return sum + x.hp, 0), "潰逃不攻擊")
+			bone.reaction = true
+			ok(not b._leaving(run.party[0], bone.position + Vector3(1, 0, 0), bone.position + Vector3(6, 0, 0)).has(bone), "潰逃也不會藉機攻擊")
+			bone.end_turn()
+			bone.end_turn()
+			ok(not bone.has("rout"), "兩回合後回神")
+			for x in run.party:
+				b.remove_child(x)
+			b.free()
+			run.dispose()
 
 
 ## 每一條精通都真的有改到數值，而且不會動到原始資料

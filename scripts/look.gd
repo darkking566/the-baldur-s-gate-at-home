@@ -8,7 +8,7 @@ const INK := Color("100d13")
 const RED := Color("e8604c")
 const GREEN := Color("7fd08a")
 const BLUE := Color("6fb7f0")
-const STATUS_ICON := {"prone": "down", "rooted": "chain", "slow": "snow", "stun": "star", "poison": "drop", "burn": "fire", "fear": "skull", "mark": "target",
+const STATUS_ICON := {"prone": "down", "rooted": "chain", "slow": "snow", "stun": "star", "poison": "drop", "burn": "fire", "fear": "skull", "rout": "boot", "mark": "target",
 	"hex": "eye", "taunt": "roar", "rage": "axe", "bless": "sun", "guard": "shield", "hidden": "moon", "haste": "hourglass", "undying": "heart",
 	"regen": "cross", "enrage": "horns", "disengage": "back"}
 
@@ -256,6 +256,9 @@ static func unit_text(u: Unit) -> String:
 		t += "\n[color=#9fd0ff]抗性：%s[/color]" % "、".join(strong)
 	if u.team == 1:
 		t += "\n[color=#d8b25c]%s[/color]：%s" % [Data.WITS[u.wits].name, Data.WITS[u.wits].desc]
+		var way: Dictionary = Data.STYLES.get(Data.ENEMIES[u.cls].get("style", ""), {})
+		if way:
+			t += "\n[color=#d8b25c]%s[/color]：%s" % [way.name, way.desc]
 	for k in u.perks:
 		t += "\n[color=#d8b25c]%s[/color]：%s" % [Data.PERKS[k].name, Data.PERKS[k].desc]
 	for k in u.status:

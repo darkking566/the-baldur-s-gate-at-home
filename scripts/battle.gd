@@ -20,11 +20,13 @@ var order: Array[Unit] = []
 var surfaces: Array = [] # {id, pos, r, turns, team, node}
 var items := {} # 與整輪共用的道具庫存
 var round_no := 1
+var blasts := 0 # 我方範圍技一次打中多人的次數；指揮官看到兩次就叫人散開
 var command := {} # 敵方現在的命令 {id, by, target}，讀取一律走 told()
 var feats := [] # 這場做到的精彩打法，見 Data.FEATS
 var _spree := 0 # 這一招已經擊倒幾個
 var _fallen := false # 有沒有隊友倒下過
 var mod := "none"
+var tactic := "" # 敵隊這場的打法，見 Data.TACTICS；死守與誘敵撐不住會清空
 var hard: Dictionary = Data.DIFFICULTY.normal
 var active: Unit
 var turn_no := 0
@@ -52,6 +54,7 @@ func setup(party: Array[Unit], at_round: int, stock: Dictionary, contract := {},
 	items = stock
 	round_no = at_round
 	mod = contract.get("mod", "none")
+	tactic = contract.get("tactic", "")
 	hard = Data.DIFFICULTY[difficulty]
 	arena = Arena.new()
 	arena.theme = Data.THEMES[contract.get("theme", "sand")]
@@ -109,6 +112,10 @@ func _dress_field() -> void:
 		for sf in surfaces:
 			taken.append(sf.pos)
 		_place(u, arena.random_spot(rng, taken))
+	if tactic == "lure": # 多兩桶擺在敵方那一側
+		for side in [-3.5, 3.5]:
+			var keg := Unit.make("barrel", Data.ENEMIES.barrel, 2)
+			_place(keg, arena.nearest_free(Vector3(side, 0, -4.5), others(keg)))
 	for i in {"powder": 3, "winter": 4, "swamp": SWAMP}.get(mod, 0):
 		_field_surface()
 
@@ -180,9 +187,11 @@ func run() -> void:
 	order.assign(rolls.keys())
 	order.sort_custom(func(a, b): return rolls[a] > rolls[b])
 	say("擲先攻：" + "、".join(order.map(func(u): return "%s %d" % [u.title, rolls[u]])))
+	if tactic:
+		say("[color=#ffb347]敵隊戰術．%s：%s[/color]" % [Data.TACTICS[tactic].name, Data.TACTICS[tactic].desc])
 	if fx:
 		var bosses := units.filter(func(x): return x.boss)
-		banner.emit(bosses[0].title if bosses else "第 %d 場" % round_no, Color("ff8a5a") if bosses else Color("ffd873"))
+		banner.emit((bosses[0].title if bosses else "第 %d 場" % round_no) + ("．" + Data.TACTICS[tactic].name if tactic else ""), Color("ff8a5a") if bosses else Color("ffd873"))
 		await fx.intro()
 	for turn in range(1, 200):
 		turn_no = turn
@@ -272,6 +281,10 @@ func _turn(u: Unit) -> void:
 		u.end_turn()
 		return
 	u.begin_turn(turn_no == 1)
+	if u.team == 1:
+		_waver()
+		if tactic == "rush" and turn_no == 1:
+			u.move += 2
 	u.refresh_pose()
 	if u.has("stun"):
 		say("%s 暈眩，跳過這回合" % u.title)
@@ -342,6 +355,19 @@ func dice(n: int, sides: int) -> int:
 
 func foes_of(u: Unit) -> Array[Unit]:
 	return units.filter(func(x): return x.team != u.team and x.team != 2 and x.alive())
+
+
+## 死守與誘敵不會等到天荒地老：拖太久，或被人從遠處打痛，就放棄陣地衝出來
+func _waver() -> void:
+	if tactic not in ["hold", "lure"]:
+		return
+	var crew := units.filter(func(x): return x.team == 1 and x.owner_unit == null)
+	var hp: float = crew.reduce(func(sum, x): return sum + float(x.hp) / x.max_hp, 0.0) / crew.size()
+	var close := crew.any(func(x): return x.alive() and foes_of(x).any(func(y): return Arena.flat(x.position, y.position) < 8.0))
+	if turn_no > 5 or (turn_no > 2 and hp < 0.55 and not close):
+		tactic = ""
+		say("[color=#ffb347]敵人按捺不住，衝出來了！[/color]")
+		banner.emit("敵人衝出來了", Color("ffb347"))
 
 
 ## 還有效的敵方命令；指揮官倒下或暈眩就沒有
@@ -658,7 +684,7 @@ func provokers(u: Unit, path: PackedVector3Array) -> Array[Unit]:
 func _leaving(u: Unit, a: Vector3, b: Vector3) -> Array[Unit]:
 	if u.has("disengage") or u.has("hidden"):
 		return []
-	return foes_of(u).filter(func(x): return x.reaction and x.atk[2] <= 2.6 and not x.has("prone") and not x.has("stun") \
+	return foes_of(u).filter(func(x): return x.reaction and x.atk[2] <= 2.6 and not x.has("prone") and not x.has("stun") and not x.has("rout") \
 		and Arena.flat(x.position, a) <= x.atk[2] and Arena.flat(x.position, b) > x.atk[2])
 
 
@@ -865,6 +891,8 @@ func use(u: Unit, s: Dictionary, t: Unit, p: Vector3) -> void:
 			_land(u, from)
 	var origin := u.position
 	var hits := affected(u, s, t, p, origin)
+	if u.team == 0 and s.n > 0 and hits.filter(func(x): return x.team == 1).size() > 1:
+		blasts += 1
 	if s.has("dash"):
 		u.move += u.speed
 	if s.has("surge"):
@@ -1174,6 +1202,18 @@ func feat(id: String) -> void:
 		hud.praise(id)
 
 
+## 最後一個指揮官倒下：憑本能的敵人慌了，依種類潰逃或發狂
+func _panic() -> void:
+	var crew := units.filter(func(y): return y.team == 1 and y.alive())
+	if crew.any(func(y): return y.wits > 2):
+		return
+	for y in crew:
+		if y.wits == 1:
+			var id: String = Data.ENEMIES[y.cls].get("panic", "rout")
+			say("　[color=#ffb347]%s%s！[/color]" % [y.title, "發狂了" if id == "rage" else "嚇得逃跑"])
+			afflict(y, id, 2, null)
+
+
 func _fall(x: Unit, by: Unit) -> void:
 	if x.perk("phoenix") and not x.used.has("battle_phoenix"):
 		x.used["battle_phoenix"] = true
@@ -1190,6 +1230,8 @@ func _fall(x: Unit, by: Unit) -> void:
 		command = {}
 		say("　[color=#8df0a0]%s倒下，敵人失去指揮！[/color]" % x.title)
 		pop(x, "失去指揮", Color("8df0a0"), true)
+	if x.team == 1 and x.wits > 2 and winner() < 0:
+		_panic()
 	x.status.clear()
 	x.temp = 0
 	x.refresh_pose()

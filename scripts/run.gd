@@ -52,7 +52,22 @@ func make_contracts() -> void:
 		for i in 2:
 			mods.append(pool.pop_at(rng.randi() % pool.size()))
 	for m in mods:
-		contracts.append(make_contract(n, m))
+		var c := make_contract(n, m)
+		var plans := tactics_for(c.foes).filter(func(k): return not contracts.any(func(o): return o.tactic == k)) if n > 1 else []
+		c.tactic = plans[rng.randi() % plans.size()] if plans else ""
+		var team := Data.squad_in(c.foes)
+		if team and plans.has(Data.SQUADS[team].plan) and rng.randf() < 0.5:
+			c.tactic = Data.SQUADS[team].plan
+		contracts.append(c)
+
+
+## 這批敵人做得到哪些戰術：至少兩個聽得懂的，消耗還要有遠程
+static func tactics_for(foes: Array) -> Array:
+	var smart := foes.filter(func(k): return Data.ENEMIES[k].get("wits", 2) > 1)
+	if smart.size() < 2:
+		return []
+	var far := smart.filter(func(k): return Data.ENEMIES[k].atk[2] > 3).size()
+	return Data.TACTICS.keys().filter(func(k): return k != "kite" or (far > 0 and far < foes.size()))
 
 
 func make_contract(n: int, m: String) -> Dictionary:

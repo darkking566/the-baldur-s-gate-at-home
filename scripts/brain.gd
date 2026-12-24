@@ -8,6 +8,9 @@ const GUARD_R := 5.0 # 離指揮官這麼近算威脅
 
 static func take_turn(b: Battle, u: Unit) -> void:
 	await _lead(b, u)
+	if u.has("rout"):
+		await _flee(b, u)
+		return
 	for i in 10:
 		if not u.alive() or b.winner() >= 0:
 			return
@@ -39,19 +42,65 @@ static func _lead(b: Battle, u: Unit) -> void:
 	var foes := b.foes_of(u).filter(func(x): return not x.has("hidden"))
 	if crew.is_empty() or foes.is_empty():
 		return
-	if u.hp < u.max_hp * 0.6 and foes.any(func(x): return Arena.flat(x.position, u.position) < GUARD_R):
-		b.command = {"id": "guard", "by": u, "target": u}
-		b.say("[color=#ffb347]%s下令：保護我！[/color]" % u.title)
-		b.pop(u, "保護我！", Color("ffb347"), true)
-	else:
-		var best: Unit = foes[0]
-		for x in foes:
-			if _prey(crew, x) > _prey(crew, best):
-				best = x
-		b.command = {"id": "focus", "by": u, "target": best}
-		b.say("[color=#ffb347]%s下令：圍攻%s！[/color]" % [u.title, best.title])
-		b.pop(u, "圍攻%s！" % best.title, Color("ffb347"), true)
+	b.command = _order(b, u, crew, foes)
+	var words: String = {"guard": "保護我！", "scatter": "散開！", "climb": "弓手上高台！", "regroup": "受傷的退回來！",
+		"charge": "全部壓上，打%s！", "focus": "圍攻%s！"}[b.command.id]
+	if "%s" in words:
+		words = words % b.command.target.title
+	b.say("[color=#ffb347]%s下令：%s[/color]" % [u.title, words])
+	b.pop(u, words, Color("ffb347"), true)
 	await b.pause(0.6)
+
+
+## 依個性和玩家剛才的打法決定下哪個命令
+static func _order(b: Battle, u: Unit, crew: Array, foes: Array) -> Dictionary:
+	var style: String = Data.ENEMIES[u.cls].get("style", "")
+	var pick := func(from: Array) -> Unit: return from.reduce(func(x, y): return x if _prey(crew, x) >= _prey(crew, y) else y)
+	var give := func(id: String, t: Unit) -> Dictionary: return {"id": id, "by": u, "target": t}
+	if style != "bold":
+		if (style == "cold" or u.hp < u.max_hp * 0.6) and foes.any(func(x): return Arena.flat(x.position, u.position) < GUARD_R):
+			return give.call("guard", u)
+		if b.blasts > 1: # 看到對方愛用範圍技
+			b.blasts = 0
+			return give.call("scatter", u)
+	var weak := foes.filter(func(x): return x.hp * 3 < x.max_hp and x.owner_unit == null)
+	if weak or style == "bold": # 看到有人快倒了
+		return give.call("charge", pick.call(weak if weak else foes))
+	if style == "careful":
+		if crew.any(func(x): return x.wits > 1 and x.hp * 2 < x.max_hp):
+			return give.call("regroup", u)
+		if b.turn_no <= 2 and b.arena.platforms and crew.any(func(x): return x.atk[2] > 3):
+			return give.call("climb", u)
+	return give.call("focus", pick.call(foes))
+
+
+## 現在這個單位聽到的命令；指揮官自己和我方不算
+static func _heard(b: Battle, u: Unit) -> String:
+	var c := b.told()
+	return c.id if c and u.team == 1 and u != c.by else ""
+
+
+## 潰逃：用全力跑到離對手最遠的地方，不管藉機攻擊
+static func _flee(b: Battle, u: Unit) -> void:
+	if u.action > 0:
+		u.action -= 1
+		u.move += u.speed
+	var foes := b.foes_of(u)
+	var gap := func(p: Vector3) -> float: return foes.reduce(func(m, x): return minf(m, Arena.flat(x.position, p)), INF)
+	var spots := _spots(b, u)
+	spots.sort_custom(func(p, q): return gap.call(p) > gap.call(q))
+	for p in spots:
+		if gap.call(p) <= gap.call(u.position):
+			return
+		var path := _way(b, u, p)
+		if path.size() > 1:
+			await b.walk(u, path)
+			return
+
+
+## 身邊有幾個同伴擠在一起
+static func _crowd(b: Battle, u: Unit, p: Vector3) -> int:
+	return b.units.filter(func(x): return x != u and x.team == u.team and x.alive() and Arena.flat(x.position, p) < 3.0).size()
 
 
 ## 指揮官眼中這個目標值不值得圍攻：快倒的、會治療的、好打的、離部下近的
@@ -61,13 +110,62 @@ static func _prey(crew: Array, x: Unit) -> float:
 		+ (4.0 if x.skills.any(func(k): return Data.SKILLS[k].has("heal")) else 0.0) - (4.0 if x.owner_unit else 0.0)
 
 
+## 這個單位照不照敵隊戰術走；憑本能的不管
+static func _tactic(b: Battle, u: Unit) -> String:
+	return b.tactic if u.team == 1 and u.wits > 1 else ""
+
+
+## 離這裡最近、不在玩家那一側的高台；沒有就是原地
+static func _perch(b: Battle, near: Vector3) -> Vector3:
+	var best := near
+	var far := INF
+	for q in b.arena.platforms:
+		var c := q.get_center()
+		if c.y < 2.0 and Arena.flat(Vector3(c.x, 0, c.y), near) < far:
+			far = Arena.flat(Vector3(c.x, 0, c.y), near)
+			best = b.arena.grounded(Vector3(c.x, 0, c.y))
+	return best
+
+
+## 戰術或命令要這個單位守在哪裡；不用守就是 INF
+static func _post(b: Battle, u: Unit) -> Vector3:
+	match _heard(b, u) if u.wits > 1 else "":
+		"regroup":
+			if u.hp * 2 < u.max_hp:
+				return b.told().by.position
+		"climb":
+			if u.atk[2] > 3 and b.arena.platforms:
+				return _perch(b, u.position)
+	match _tactic(b, u):
+		"hold":
+			return _perch(b, Vector3(0, 0, -Arena.HOME))
+		"lure":
+			var kegs := b.units.filter(func(x): return x.team == 2 and x.alive() and x.position.z < 0)
+			if kegs.is_empty():
+				return Vector3.INF
+			var keg: Unit = kegs.reduce(func(x, y): return x if Arena.flat(x.position, u.position) <= Arena.flat(y.position, u.position) else y)
+			return b.arena.grounded(keg.position + Vector3(0, 0, -1.5 - Battle.BOOM_R))
+		"kite":
+			if u.atk[2] > 3:
+				return Vector3.INF
+			var bows := b.units.filter(func(x): return x.team == 1 and x.alive() and x.atk[2] > 3)
+			if bows.is_empty():
+				return Vector3.INF
+			var bow: Unit = bows.reduce(func(x, y): return x if Arena.flat(x.position, u.position) <= Arena.flat(y.position, u.position) else y)
+			var foe: Unit = b.foes_of(u).reduce(func(x, y): return x if Arena.flat(x.position, bow.position) <= Arena.flat(y.position, bow.position) else y)
+			return b.arena.grounded(bow.position + (foe.position - bow.position).limit_length(3.0))
+	return Vector3.INF
+
+
 ## 命令讓這個目標多值幾分。只是加分，不是強制：笨的加得少，順手有更好的還是會打別人
 static func _wanted(b: Battle, u: Unit, x: Unit) -> float:
+	if _tactic(b, u) == "hunt" and x.team == 0 and (x.atk[2] > 3 or x.skills.any(func(k): return Data.SKILLS[k].has("heal") and Data.SKILLS[k].tgt == "ally")):
+		return 8.0 # 獵殺後排時，指揮官也照這個打
 	var c := b.told()
 	if u.team != 1 or c.is_empty():
 		return 0.0
 	if c.target == x or (c.id == "guard" and x.team == 0 and Arena.flat(x.position, c.by.position) < GUARD_R):
-		return 2.5 if u.wits == 1 else 5.0
+		return 2.5 if u.wits == 1 and c.id != "charge" else 5.0
 	return 0.0
 
 
@@ -93,8 +191,9 @@ static func _fall_back(b: Battle, u: Unit) -> void:
 	if not u.alive() or u.wits < 2 or u.atk[2] <= 3 or u.move < 1:
 		return
 	var foes := b.foes_of(u)
+	var far := 13.0 if _tactic(b, u) == "kite" else 9.0
 	var room := func(p: Vector3) -> float:
-		return foes.reduce(func(m, x): return minf(m, Arena.flat(x.position, p)), 9.0) * 0.5 - _peril(b, u, p)
+		return foes.reduce(func(m, x): return minf(m, Arena.flat(x.position, p)), far) * 0.5 - _peril(b, u, p) - (_crowd(b, u, p) * 1.5 if _heard(b, u) == "scatter" else 0.0)
 	var top: float = room.call(u.position) + 1.0
 	var best := PackedVector3Array()
 	for p in _spots(b, u):
@@ -126,13 +225,20 @@ static func _bad_ground(b: Battle, p: Vector3) -> bool:
 static func _advance(b: Battle, u: Unit) -> void:
 	if not u.alive() or u.action < 1:
 		return
+	var post := _post(b, u)
+	if post.is_finite():
+		if Arena.flat(u.position, post) > 3.0:
+			await b.walk(u, Arena.cut(b.route(u, b.arena.nearest_free(post, b.others(u))), u.move))
+		else:
+			await _duck(b, u, post)
+		return
 	var foes := b.foes_of(u).filter(func(x): return not x.has("hidden"))
 	if foes.is_empty():
 		return
 	var far := func(x): return Arena.flat(x.position, u.position) - _wanted(b, u, x) * 2.0
 	foes.sort_custom(func(x, y): return far.call(x) < far.call(y))
 	var full := b.route(u, foes[0].position, foes[0])
-	if u.wits > 1 and b.turn_no <= 2 and u.move > 0:
+	if u.wits > 1 and b.turn_no <= 2 and u.move > 0 and _tactic(b, u) != "rush" and _heard(b, u) != "charge":
 		await _creep(b, u, full)
 		return
 	if Arena.length(full) > u.move and u.move > 0:
@@ -142,6 +248,23 @@ static func _advance(b: Battle, u: Unit) -> void:
 	while full.size() > 1 and Arena.flat(full[-1], foes[0].position) < 1.2:
 		full.remove_at(full.size() - 1)
 	await b.walk(u, full)
+
+
+## 守在陣地時躲到附近火力最少的地方，不站著挨射
+static func _duck(b: Battle, u: Unit, post: Vector3) -> void:
+	var low := _peril(b, u, u.position) - 1.0
+	var best := PackedVector3Array()
+	for p in _spots(b, u):
+		if Arena.flat(p, post) > 5.0:
+			continue
+		var v := _peril(b, u, p)
+		if v < low:
+			var path := _way(b, u, p)
+			if path.size() > 1 and b.provokers(u, path).is_empty():
+				low = v
+				best = path
+	if not best.is_empty():
+		await b.walk(u, best)
 
 
 ## 開場還打不到人：走到對方這回合衝不過來的地方就停，讓對方先送上門
@@ -156,6 +279,7 @@ static func _plan(b: Battle, u: Unit) -> Dictionary:
 	var best := {}
 	var top := 0.5
 	var known := {}
+	var post := _post(b, u)
 	var ready := [] # 不用走動就能先放的鋪墊：印記、詛咒、狂怒、祝福
 	for s in b.ability_list(u):
 		if b.afford(u, s) != "" or (s.has("tp") and s.n == 0) or s.has("dash") or s.has("gain") or s.id == "disengage":
@@ -177,6 +301,8 @@ static func _plan(b: Battle, u: Unit) -> Dictionary:
 				var v: float = _value(b, u, s, t, p, path[-1]) - s.sp * 1.3 - _toll(b, u, path)
 				if u.wits == 1 and t.team != u.team:
 					v -= Arena.flat(u.position, t.position) * 0.3
+				if post.is_finite(): # 不為了打人離開陣地太遠
+					v -= maxf(0, Arena.flat(path[-1], post) - 6.0)
 				var one := {"s": s, "t": t, "p": p, "path": path}
 				if u.wits > 1 and s.tgt == "self" and s.has("foes") and s.n > 0:
 					v = _stand(b, u, one) - s.sp * 1.3
@@ -278,7 +404,10 @@ static func _escape(b: Battle, u: Unit) -> bool:
 
 ## 走這條路要付的代價：藉機攻擊、有害地面。憑本能的不管藉機攻擊
 static func _toll(b: Battle, u: Unit, path: PackedVector3Array) -> float:
-	return (0.0 if u.wits == 1 else b.provokers(u, path).size() * 3.0) + path.size() * 0.02 + b.hazards(u, path).size() * 5.0
+	var heard := _heard(b, u)
+	var bold := _tactic(b, u) == "rush" or heard == "charge"
+	return (0.0 if u.wits == 1 else b.provokers(u, path).size() * (1.0 if bold else 3.0)) \
+		+ (_crowd(b, u, path[-1]) * 1.5 if heard == "scatter" else 0.0) + path.size() * 0.02 + b.hazards(u, path).size() * 5.0
 
 
 ## 目標身邊一圈：從哪一側推，決定他摔下去還是撞牆
@@ -340,7 +469,7 @@ static func _value(b: Battle, u: Unit, s: Dictionary, t: Unit, p: Vector3, from:
 		if x.team == 2: # 火藥桶：看爆炸會波及誰
 			for y in b.units:
 				if y.alive() and y.team != 2 and Arena.flat(y.position, x.position) <= Battle.BOOM_R:
-					v += 9.0 if y.team != u.team else -14.0
+					v += 9.0 if y.team != u.team else -3.0 if u.team == 1 and y.wits < u.wits and Data.ENEMIES[u.cls].get("style") == "cold" else -14.0
 			continue
 		var chance := 1.0
 		if s.kind == "hit":
@@ -358,8 +487,13 @@ static func _value(b: Battle, u: Unit, s: Dictionary, t: Unit, p: Vector3, from:
 			if u.has("taunt") and x == u.taunter:
 				worth += 4
 			worth += _wanted(b, u, x) * chance
+			if u.wits > 1 and s.elem == "fire" and s.tgt == "ground" and x.team != u.team and b.surfaces_at(x.position).any(func(sf): return sf.id == "oil"):
+				worth += 4.0 # 踩在油上，一點就著
 		if s.has("fx") and not x.has(s.fx[0]) and near and not b.immune(x, s.fx[0]):
 			worth += (_state(b, u, x, s) if u.wits > 1 else s.ai) * chance
+		if u.wits > 1 and s.has("surf") and s.surf[0] == "oil" and x.team != u.team and u.action > 0 \
+				and u.skills.has("torch") and not b.surfaces_at(x.position).any(func(sf): return sf.id == "oil"):
+			worth += 4.0 # 等一下就點火
 		if s.has("temp") and near:
 			worth += 1.5 if x.temp < s.temp else 0.0
 		if s.has("pull") and Arena.flat(x.position, p) > 1.0:

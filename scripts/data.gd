@@ -26,6 +26,7 @@ const STATUS := {
 	"poison": {"name": "中毒", "bad": true, "desc": "每回合受到傷害，自己攻擊有劣勢。"},
 	"burn": {"name": "燃燒", "bad": true, "desc": "每回合受到火焰傷害。"},
 	"fear": {"name": "恐懼", "bad": true, "desc": "自己攻擊有劣勢。"},
+	"rout": {"name": "潰逃", "bad": true, "desc": "只顧著逃離對手，不會攻擊。"},
 	"mark": {"name": "印記", "bad": true, "desc": "被命中時多受 1d6 傷害。"},
 	"hex": {"name": "詛咒", "bad": true, "desc": "豁免 -3，受到的傷害增加兩成。"},
 	"taunt": {"name": "挑釁", "bad": true, "desc": "攻擊挑釁者以外的目標有劣勢。"},
@@ -232,32 +233,32 @@ const ENEMIES := {
 		"atk": [1, 6, MELEE], "skills": ["lob", "torch"], "perks": ["volatile"], "color": Color("a8642c"), "weapon": "", "size": 0.8, "look": "goblin"},
 	"skeleton": {"name": "骷髏兵", "wits": 1, "cost": 1.2, "from": 4, "hp": 14, "ac": 13, "hit": 5, "dmg": 2, "init": 1, "save": 1, "speed": 9.0, "sp": 0,
 		"atk": [1, 8, MELEE], "skills": [], "perks": ["undead"], "res": {"holy": 1.5, "poison": 0.0, "cold": 0.5}, "color": Color("d8d2bc"), "weapon": "sword", "size": 0.95, "look": "skeleton"},
-	"shaman": {"name": "薩滿", "wits": 3, "cost": 2.0, "from": 4, "hp": 18, "ac": 12, "hit": 5, "dmg": 2, "init": 2, "save": 3, "speed": 9.0, "sp": 3,
+	"shaman": {"name": "薩滿", "wits": 3, "style": "careful", "cost": 2.0, "from": 4, "hp": 18, "ac": 12, "hit": 5, "dmg": 2, "init": 2, "save": 3, "speed": 9.0, "sp": 3,
 		"atk": [1, 8, 12.0], "elem": "bolt", "skills": ["mend", "warcry"], "color": Color("8a4f7d"), "weapon": "staff", "size": 0.95, "look": "goblin"},
 	"spider": {"name": "巨蛛", "wits": 1, "cost": 2.0, "from": 5, "hp": 22, "ac": 13, "hit": 5, "dmg": 3, "init": 3, "save": 1, "speed": 11.0, "sp": 2,
 		"atk": [1, 8, MELEE], "elem": "poison", "skills": ["web"], "res": {"poison": 0.5, "fire": 1.5}, "color": Color("3d3547"), "weapon": "", "size": 1.0, "look": "spider"},
-	"warden": {"name": "獸人盾衛", "wits": 3, "cost": 2.2, "from": 5, "hp": 30, "ac": 15, "hit": 5, "dmg": 2, "init": 0, "save": 3, "speed": 8.0, "sp": 1,
+	"warden": {"name": "獸人盾衛", "wits": 3, "style": "bold", "cost": 2.2, "from": 5, "hp": 30, "ac": 15, "hit": 5, "dmg": 2, "init": 0, "save": 3, "speed": 8.0, "sp": 1,
 		"atk": [1, 8, MELEE], "skills": ["warcry"], "perks": ["aura", "sentinel"], "color": Color("5b6470"), "weapon": "shield", "size": 1.15, "look": "orc"},
-	"necromancer": {"name": "死靈法師", "wits": 3, "cost": 3.0, "from": 7, "hp": 22, "ac": 12, "hit": 6, "dmg": 2, "init": 2, "save": 3, "speed": 9.0, "sp": 3,
+	"necromancer": {"name": "死靈法師", "wits": 3, "style": "cold", "cost": 3.0, "from": 7, "hp": 22, "ac": 12, "hit": 6, "dmg": 2, "init": 2, "save": 3, "speed": 9.0, "sp": 3,
 		"atk": [1, 8, 13.0], "elem": "dark", "skills": ["raise", "shadowbolt"], "res": {"dark": 0.5, "holy": 1.5}, "color": Color("3c2c52"), "weapon": "staff", "size": 1.0, "look": "robe"},
 	"stalker": {"name": "暗影刺客", "cost": 2.4, "from": 7, "hp": 22, "ac": 15, "hit": 7, "dmg": 4, "init": 6, "save": 2, "speed": 11.0, "sp": 2, "sneak": 1,
 		"atk": [1, 6, MELEE], "skills": ["lunge", "hide"], "color": Color("2c2a38"), "weapon": "dagger", "size": 1.0, "look": "hood"},
-	"salamander": {"name": "火蜥蜴", "wits": 1, "cost": 2.4, "from": 8, "hp": 28, "ac": 13, "hit": 6, "dmg": 3, "init": 2, "save": 2, "speed": 10.0, "sp": 2,
+	"salamander": {"name": "火蜥蜴", "wits": 1, "panic": "rage", "cost": 2.4, "from": 8, "hp": 28, "ac": 13, "hit": 6, "dmg": 3, "init": 2, "save": 2, "speed": 10.0, "sp": 2,
 		"atk": [1, 8, MELEE], "elem": "fire", "skills": ["hellfire"], "perks": ["ember"], "res": {"fire": 0.0, "cold": 1.5}, "color": Color("d2461c"), "weapon": "", "size": 1.0, "look": "lizard"},
 	"wraith": {"name": "霜魂", "cost": 2.6, "from": 9, "hp": 24, "ac": 14, "hit": 6, "dmg": 3, "init": 4, "save": 3, "speed": 11.0, "sp": 2,
 		"atk": [1, 8, MELEE], "elem": "cold", "skills": ["frostbreath"], "perks": ["undead", "flying", "frost"], "res": {"phys": 0.6, "cold": 0.0, "poison": 0.0, "holy": 1.5, "fire": 1.25}, "color": Color("9fd6ea"), "weapon": "", "size": 1.05, "look": "ghost"},
-	"troll": {"name": "巨魔", "wits": 1, "cost": 3.2, "from": 10, "hp": 48, "ac": 13, "hit": 6, "dmg": 4, "init": 1, "save": 3, "speed": 10.0, "sp": 1,
+	"troll": {"name": "巨魔", "wits": 1, "panic": "rage", "cost": 3.2, "from": 10, "hp": 48, "ac": 13, "hit": 6, "dmg": 4, "init": 1, "save": 3, "speed": 10.0, "sp": 1,
 		"atk": [1, 12, 2.2], "skills": ["slam"], "perks": ["regrow"], "res": {"fire": 1.5}, "color": Color("4f7f78"), "weapon": "", "size": 1.35, "look": "brute"},
 	# 首領：半血後狂暴
 	"ogre": {"name": "食人魔酋長", "cost": 4.0, "boss": true, "from": 3, "hp": 62, "ac": 12, "hit": 6, "dmg": 4, "init": 0, "save": 3, "speed": 9.0, "sp": 3,
 		"atk": [2, 8, 2.4], "skills": ["slam"], "color": Color("a8794f"), "weapon": "mace", "size": 1.55, "look": "brute"},
-	"demon": {"name": "炎魔", "wits": 3, "cost": 4.0, "boss": true, "from": 6, "hp": 42, "ac": 13, "hit": 6, "dmg": 3, "init": 3, "save": 4, "speed": 10.0, "sp": 3,
+	"demon": {"name": "炎魔", "wits": 3, "style": "bold", "cost": 4.0, "boss": true, "from": 6, "hp": 42, "ac": 13, "hit": 6, "dmg": 3, "init": 3, "save": 4, "speed": 10.0, "sp": 3,
 		"atk": [2, 6, 2.4], "elem": "fire", "skills": ["hellfire"], "res": {"fire": 0.0, "cold": 1.5, "holy": 1.25}, "color": Color("a8201a"), "weapon": "sword", "size": 1.5, "look": "demon"},
-	"lich": {"name": "巫妖", "wits": 3, "cost": 4.0, "boss": true, "from": 9, "hp": 58, "ac": 14, "hit": 7, "dmg": 4, "init": 4, "save": 5, "speed": 9.0, "sp": 6,
+	"lich": {"name": "巫妖", "wits": 3, "style": "cold", "cost": 4.0, "boss": true, "from": 9, "hp": 58, "ac": 14, "hit": 7, "dmg": 4, "init": 4, "save": 5, "speed": 9.0, "sp": 6,
 		"atk": [2, 6, 15.0], "elem": "dark", "skills": ["raise", "shadowbolt", "misty"], "perks": ["undead"], "res": {"dark": 0.0, "poison": 0.0, "cold": 0.5, "holy": 1.5}, "color": Color("4b2f73"), "weapon": "staff", "size": 1.35, "look": "lich"},
 	"minotaur": {"name": "牛頭人", "cost": 4.0, "boss": true, "from": 12, "hp": 74, "ac": 13, "hit": 7, "dmg": 5, "init": 2, "save": 3, "speed": 11.0, "sp": 4,
 		"atk": [2, 8, 2.4], "skills": ["goring", "slam"], "perks": ["crusher"], "color": Color("6e3f2a"), "weapon": "axe", "size": 1.6, "look": "bull"},
-	"drake": {"name": "霜翼飛龍", "wits": 3, "cost": 4.0, "boss": true, "from": 15, "hp": 78, "ac": 15, "hit": 7, "dmg": 5, "init": 3, "save": 4, "speed": 12.0, "sp": 5,
+	"drake": {"name": "霜翼飛龍", "wits": 3, "style": "bold", "cost": 4.0, "boss": true, "from": 15, "hp": 78, "ac": 15, "hit": 7, "dmg": 5, "init": 3, "save": 4, "speed": 12.0, "sp": 5,
 		"atk": [2, 8, 2.6], "elem": "cold", "skills": ["frostbreath"], "perks": ["flying"], "res": {"cold": 0.0, "fire": 1.5}, "color": Color("4e8fb5"), "weapon": "", "size": 1.5, "look": "drake"},
 	# 不會自然出場
 	"packwolf": {"name": "夥伴座狼", "cost": 99.0, "from": 999, "hp": 18, "ac": 13, "hit": 5, "dmg": 3, "init": 4, "save": 2, "speed": 13.0, "sp": 0,
@@ -273,6 +274,35 @@ const WITS := {
 	1: {"name": "憑本能", "desc": "撲向近的目標，命令只聽懂一半。"},
 	2: {"name": "懂戰術", "desc": "會挑位置、先鋪墊再出手、把人推下高台，遠程打完會躲開。"},
 	3: {"name": "會指揮", "desc": "會對較笨的同伴下命令。暈眩或倒下時命令失效。"},
+}
+
+## 指揮官的個性（敵人資料的 style），決定愛下哪種命令
+const STYLES := {
+	"careful": {"name": "謹慎", "desc": "先叫弓手搶高台，有人受傷就叫回身邊。"},
+	"bold": {"name": "好戰", "desc": "只會叫人全力壓上，從不求救。"},
+	"cold": {"name": "冷血", "desc": "有人靠近就叫手下來擋，炸到手下也不在乎。"},
+}
+
+## 固定搭配的敵隊。plan 是最合拍的戰術
+const SQUADS := {
+	"gang": {"name": "哥布林幫", "desc": "兩把匕首掩護兩把弓。", "foes": ["goblin", "goblin", "archer", "archer"], "plan": "kite"},
+	"raid": {"name": "獸人突擊隊", "desc": "座狼先撲，獸人隨後就到。", "foes": ["orc", "orc", "wolf"], "plan": "rush"},
+	"sappers": {"name": "爆破隊", "desc": "先潑油，再點火。", "foes": ["bomber", "bomber", "archer"], "plan": "lure"},
+	"phalanx": {"name": "盾牆弓陣", "desc": "盾衛擋在前面，弓手在後面射。", "foes": ["warden", "archer", "archer"], "plan": "kite"},
+	"nest": {"name": "蛛巢", "desc": "蛛網定住你，薩滿在後面撐著。", "foes": ["spider", "spider", "shaman"], "plan": "hold"},
+	"graves": {"name": "亡者行列", "desc": "骷髏擋路，死靈法師越召越多。", "foes": ["necromancer", "skeleton", "skeleton"], "plan": "hold"},
+	"blades": {"name": "暗殺小隊", "desc": "刺客直接閃到後排身邊。", "foes": ["stalker", "stalker", "archer"], "plan": "hunt"},
+	"beasts": {"name": "馴獸隊", "desc": "薩滿趕著巨魔上，治好了再來。", "foes": ["troll", "shaman"], "plan": "rush"},
+}
+const SQUAD_ODDS := 0.6
+
+## 敵隊這場的打法，寫在合約卡上。憑本能的敵人不照做；tip 是玩家的破法
+const TACTICS := {
+	"hold": {"name": "死守", "icon": "shield", "desc": "占住高台等你過去。", "tip": "把他們推下高台，或用火和毒逼出來。拖過五回合，或在遠處打痛他們，就會衝出來。"},
+	"hunt": {"name": "獵殺後排", "icon": "target", "desc": "繞過前排，直撲遠程和治療者。", "tip": "把後排圍在中間，他們硬闖時會挨藉機攻擊。"},
+	"kite": {"name": "消耗", "icon": "arrows", "desc": "遠程邊打邊退，近戰擋在前面。", "tip": "用突進、定身抓住遠程，或躲到柱子後面斷視線。"},
+	"rush": {"name": "速攻", "icon": "boot", "desc": "開場全力壓上，第一回合移動 +2。", "tip": "先架好防線，用地面效果擋路，讓他們分批到。"},
+	"lure": {"name": "誘敵", "icon": "bomb", "desc": "多擺火藥桶，躲在後面引你靠近。", "tip": "從遠處先引爆，或等他們忍不住衝出來。"},
 }
 
 const PHASES := {
@@ -499,6 +529,14 @@ static func is_boss_round(round_no: int) -> bool:
 
 
 ## 每場的敵人名單：第 3、6、9… 場有首領；點數增加到人數上限後只靠數值變強。
+## 名單裡湊得齊哪一支固定搭配；沒有就是空字串
+static func squad_in(foes: Array) -> String:
+	for k in SQUADS:
+		if SQUADS[k].foes.all(func(f): return foes.count(f) >= SQUADS[k].foes.count(f)):
+			return k
+	return ""
+
+
 static func wave(round_no: int, rng: RandomNumberGenerator, mod := "none") -> Array:
 	var out := []
 	var budget := 3.6 + round_no * 0.55
@@ -511,6 +549,12 @@ static func wave(round_no: int, rng: RandomNumberGenerator, mod := "none") -> Ar
 	# 後期少出最弱的雜兵，讓名單跟著變
 	if round_no > 9:
 		pool = pool.filter(func(k): return ENEMIES[k].cost >= 1.2)
+	var price := func(k): return SQUADS[k].foes.reduce(func(sum, f): return sum + ENEMIES[f].cost, 0.0)
+	var teams := SQUADS.keys().filter(func(k): return price.call(k) <= budget and SQUADS[k].foes.all(func(f): return pool.has(f)))
+	if teams and rng.randf() < SQUAD_ODDS:
+		var team: String = teams[rng.randi() % teams.size()]
+		out.append_array(SQUADS[team].foes)
+		budget -= price.call(team)
 	while budget >= 1.0 and out.size() < (10 if mod == "horde" else 8):
 		var fits := pool.filter(func(k): return ENEMIES[k].cost <= budget)
 		if fits.is_empty():

@@ -1322,7 +1322,7 @@ func miss(x: Unit) -> void:
 func status(x: Unit, id: String) -> void:
 	x.body.refresh(x)
 	var c: Color = {"poison": Color("9be04a"), "burn": Color("ff7a2a"), "slow": Color("7fd4ff"), "rooted": Color("7fd4ff"), "stun": Color("ffe27a"),
-		"hex": Color("c063e8"), "fear": Color("a57ad8"), "hidden": Color("5a4a80"),
+		"hex": Color("c063e8"), "fear": Color("a57ad8"), "rout": Color("ffd27a"), "hidden": Color("5a4a80"),
 		"rage": Color("ff4a2e"), "taunt": Color("ff7a3a"), "guard": Color("7ab8ff"), "haste": Color("ffb03a"), "undying": Color("ff5a7a"), "regen": Color("7fe08a"), "mark": Color("ff5a4a"), "disengage": Color("8fe0d0")}.get(id, Color("ffe6a8"))
 	burst(x.position + Vector3.UP * 1.1 * x.size, c, {"n": 18, "speed": 2.2, "size": 0.2, "gravity": 0.8, "life": 0.8, "tex": "smoke" if id == "hidden" else "star"})
 	if not Look.STATUS_ICON.has(id):
