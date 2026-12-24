@@ -25,6 +25,7 @@ func _run() -> void:
 		feats()
 		wits()
 		tactics()
+		autoplay()
 		masteries()
 		unlocks()
 		trinkets()
@@ -431,6 +432,38 @@ func tactics() -> void:
 		b.free()
 		run.dispose()
 	ok(tried >= 10 and fell * 10 >= tried * 9, "會繞到能推下高台的一側：%d / %d" % [fell, tried])
+
+
+## 一人一個託管開關：只接手選到的人，沒選的照樣等玩家，召喚物跟著主人
+func autoplay() -> void:
+	var run := Run.new()
+	run.recruit(["fighter", "ranger", "wizard", "warlock"])
+	var b := make_battle(5, run.party, 1)
+	b.auto = false
+	b.run()
+	ok(not b.over and not b.busy and b.active.team == 0, "沒開託管會停下來等玩家")
+	ok(run.party.all(func(x): return x.wits == 3), "我方用最高智力")
+	var first := b.active
+	var other: Unit = run.party.filter(func(x): return x != first)[0]
+	b.set_hosted([other], true)
+	ok(b.active == first and not b.busy, "託管別人不會搶走目前這個人的回合")
+	b.set_hosted([first], true)
+	ok(b.over or not b.active.hosted, "選到的人由 AI 行動，再停在沒選的人")
+	for i in 40: # 沒託管的人由玩家一直按結束回合
+		if not b.over:
+			ok(not b.busy and not b.piloted(b.active), "只有沒託管的人會等玩家")
+			b.end_player_turn()
+	b._summon(first, "imp", 1)
+	ok(b.piloted(b.units[-1]), "召喚物跟著主人託管")
+	first.hosted = false
+	ok(not b.piloted(b.units[-1]), "收回主人也會收回召喚物")
+	if not b.over:
+		b.set_hosted(run.party, true)
+	ok(b.over, "全部託管會打完整場")
+	for x in run.party:
+		b.remove_child(x)
+	b.free()
+	run.dispose()
 
 
 ## 每一條精通都真的有改到數值，而且不會動到原始資料

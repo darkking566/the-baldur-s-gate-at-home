@@ -13,6 +13,10 @@ var tiles := HFlowContainer.new()
 var info := PanelContainer.new() # 技能或單位說明
 var info_text := RichTextLabel.new()
 var end_button := Button.new()
+var auto_button := Button.new()
+var host_panel := PanelContainer.new() # 選誰交給 AI
+var _host_rows := {} # 鬥士 -> 開關
+var _host_all := Button.new()
 var menu_button := Button.new()
 var log_box := RichTextLabel.new()
 var log_panel := PanelContainer.new() # 完整紀錄，按「紀錄」才打開
@@ -59,6 +63,7 @@ void fragment() {
 	_build_log()
 	_build_bottom()
 	_build_info()
+	_build_hosts()
 
 
 func _build_top() -> void:
@@ -164,11 +169,75 @@ func _build_bottom() -> void:
 	row.add_child(tiles)
 	end_button.text = "結束回合"
 	end_button.tooltip_text = "空白鍵"
-	end_button.custom_minimum_size = Vector2(120, 104)
+	end_button.custom_minimum_size = Vector2(120, 64)
 	end_button.focus_mode = Control.FOCUS_NONE
-	end_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	end_button.pressed.connect(battle.end_player_turn)
-	row.add_child(end_button)
+	auto_button.tooltip_text = "T 鍵．選擇哪些鬥士交給 AI 操作"
+	auto_button.custom_minimum_size.y = 36
+	auto_button.focus_mode = Control.FOCUS_NONE
+	auto_button.add_theme_font_size_override("font_size", 15)
+	auto_button.pressed.connect(func(): host_panel.visible = not host_panel.visible)
+	var side := VBoxContainer.new()
+	side.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	side.add_theme_constant_override("separation", 4)
+	side.add_child(end_button)
+	side.add_child(auto_button)
+	row.add_child(side)
+
+
+## AI 託管面板：一人一個開關
+func _build_hosts() -> void:
+	host_panel.hide()
+	host_panel.add_theme_stylebox_override("panel", Look.panel(0.95, 14))
+	host_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	host_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	host_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	host_panel.offset_right = -150
+	host_panel.offset_bottom = -168 # 在底部面板上方
+	root.add_child(host_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	host_panel.add_child(v)
+	var t := Label.new()
+	t.text = "誰交給 AI？"
+	t.add_theme_font_size_override("font_size", 18)
+	t.add_theme_color_override("font_color", Look.GOLD)
+	v.add_child(t)
+	var heroes := battle.units.filter(func(x): return x.team == 0 and x.owner_unit == null)
+	for x: Unit in heroes:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.icon = Look.face(x, self)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(250, 46)
+		b.add_theme_constant_override("icon_max_width", 34)
+		b.add_theme_font_size_override("font_size", 16)
+		for k in ["pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(k, Look.picked())
+		b.toggled.connect(func(on): battle.set_hosted([x], on))
+		v.add_child(b)
+		_host_rows[x] = b
+	_host_all.focus_mode = Control.FOCUS_NONE
+	_host_all.add_theme_font_size_override("font_size", 15)
+	_host_all.pressed.connect(func(): battle.set_hosted(heroes, not heroes.all(func(x): return x.hosted)))
+	v.add_child(_host_all)
+	var note := Label.new()
+	note.text = "AI 也會用道具。召喚物跟著主人。"
+	note.add_theme_font_size_override("font_size", 13)
+	note.add_theme_color_override("font_color", Look.DIM)
+	v.add_child(note)
+	_update_hosts()
+
+
+func _update_hosts() -> void:
+	var on := 0
+	for x: Unit in _host_rows:
+		on += int(x.hosted)
+		_host_rows[x].set_pressed_no_signal(x.hosted)
+		_host_rows[x].text = "%s　%s" % [x.title, "AI 託管" if x.hosted else "自己操作"]
+	_host_all.text = "全部收回" if on == _host_rows.size() else "全部託管"
+	auto_button.text = "託管 %d / %d" % [on, _host_rows.size()] if on else "AI 託管"
 
 
 func _build_info() -> void:
@@ -206,7 +275,8 @@ func rebuild() -> void:
 		tiles.modulate.a = 0.0
 		tiles.create_tween().tween_property(tiles, "modulate:a", 1.0, 0.25)
 	end_button.disabled = battle.busy or u.team == 1
-	end_button.text = "結束回合" if u.team == 0 else "敵方行動"
+	end_button.text = "敵方行動" if u.team == 1 else "AI 行動" if battle.piloted(u) else "結束回合"
+	_update_hosts()
 	bottom.visible = true
 	bottom.modulate.a = 1.0 if u.team == 0 else 0.75
 	if u.team == 1:

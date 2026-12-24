@@ -39,6 +39,7 @@ var tally := {"dmg": 0, "heal": 0, "kills": 0, "taken": 0}
 
 var boss := false
 var wits := 2 # 見 Data.WITS
+var hosted := false # 玩家把這名鬥士交給 AI；跨場次保留，不進存檔
 var affix := ""
 var owner_unit: Unit # 召喚者
 var status := {} # id -> 剩餘回合

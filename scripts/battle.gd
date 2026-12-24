@@ -31,7 +31,7 @@ var turn_no := 0
 var busy := true
 var over := false
 var fast := false
-var auto := false # 玩家隊伍也交給 AI
+var auto := false # 全隊都交給 AI，自動測試用；玩家用的是 Unit.hosted
 var selected := {} # 已選的技能；空的代表移動／普通攻擊
 var aim := {} # 滑鼠目前指到的預覽結果
 
@@ -160,6 +160,8 @@ func _bare_spot(r: float) -> Vector3:
 
 
 func _place(u: Unit, p: Vector3) -> void:
+	if u.team == 0: # 託管時全隊與召喚物都用最高智力
+		u.wits = 3
 	add_child(u)
 	units.append(u)
 	u.position = arena.grounded(p)
@@ -275,7 +277,7 @@ func _turn(u: Unit) -> void:
 		say("%s 暈眩，跳過這回合" % u.title)
 		pop(u, "暈眩", Color("e9c46a"))
 		await pause(0.6)
-	elif u.team == 0 and not auto:
+	elif not piloted(u):
 		busy = false
 		_aim_key = []
 		if hud:
@@ -284,6 +286,11 @@ func _turn(u: Unit) -> void:
 		await player_done
 		busy = true
 		aim = {}
+		if piloted(u) and u.alive() and winner() < 0: # 回合中途開了託管，剩下的交給 AI
+			selected = {}
+			if hud:
+				hud.rebuild()
+			await Brain.take_turn(self, u)
 	else:
 		if hud:
 			hud.rebuild()
@@ -447,7 +454,7 @@ func route(u: Unit, to: Vector3, also: Unit = null) -> PackedVector3Array:
 	if arena.risky.is_empty() or u.perk("flying"):
 		return arena.path(u.position, to, blockers)
 	var safe := arena.path(u.position, to, blockers, true)
-	if u.team == 0 and not auto and Arena.length(safe) > u.move:
+	if not piloted(u) and Arena.length(safe) > u.move:
 		return arena.path(u.position, to, blockers)
 	return safe
 
@@ -1251,6 +1258,22 @@ func end_player_turn() -> void:
 		player_done.emit()
 
 
+## 這個單位是不是由 AI 操作。召喚物跟著主人
+func piloted(u: Unit) -> bool:
+	return u.team != 0 or auto or (u.owner_unit if u.owner_unit else u).hosted
+
+
+## 把這幾名鬥士交給 AI 或收回。正輪到他就馬上接手；收回則等他這次行動完
+func set_hosted(who: Array, on: bool) -> void:
+	for x: Unit in who:
+		x.hosted = on
+	Sound.play("click")
+	if hud:
+		hud._update_hosts()
+	if not busy and piloted(active):
+		player_done.emit()
+
+
 func _act(a: Dictionary) -> void:
 	busy = true
 	aim = {}
@@ -1263,7 +1286,7 @@ func _act(a: Dictionary) -> void:
 	selected = {}
 	_aim_key = []
 	busy = false
-	if not u.alive() or winner() >= 0:
+	if not u.alive() or winner() >= 0 or piloted(u):
 		player_done.emit()
 	else:
 		hud.rebuild()
@@ -1400,6 +1423,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.keycode == KEY_ESCAPE and not selected.is_empty():
 			_cancel()
 			get_viewport().set_input_as_handled()
+		elif e.keycode == KEY_T:
+			hud.host_panel.visible = not hud.host_panel.visible
 		elif e.keycode == KEY_F and active:
 			cam_at = active.position
 		elif e.keycode >= KEY_1 and e.keycode <= KEY_9 and not busy:
