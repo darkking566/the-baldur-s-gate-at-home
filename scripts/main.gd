@@ -1272,6 +1272,8 @@ func show_help() -> void:
 			_tip(grid, "push", orange, "推下去", "把敵人推下高台會摔傷並倒地，也能推進火裡或毒霧裡。")
 			_tip(grid, "bomb", Color("ff8a6a"), "火藥桶", "被打破就爆炸，敵我都會受傷。引敵人過去，自己離遠一點。")
 			_tip(grid, "fire", Color("ff8a6a"), "地面會連鎖", "油漬和毒霧碰到火都會燒起來。")
+			_tip(grid, "banner", Color("ffb347"), "先打指揮官", "聰明的敵人會下令圍攻。打倒或打暈頭上有旗子的，命令就失效。")
+			_tip(grid, "eye", Look.BLUE, "看穿敵人", "游標移到敵人身上，看牠是憑本能、懂戰術，還是會指揮。")
 		"ground":
 			_lead(body, "技能和道具會改變地面，有些競技場本來就有。除了聖域都不分敵我，站位前先看清楚。")
 			body.add_child(grid)
