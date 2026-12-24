@@ -1,0 +1,328 @@
+class_name Run
+extends RefCounted
+## 一輪挑戰的進度：隊伍、金幣、道具、場次、下一場的挑戰選項，以及營地裡的購買與升級規則。
+
+const CAMP_EVERY := 3
+const PATH_LEVEL := 3
+const REROLL_PRICE := 20
+const SAVE_VERSION := 1
+const HERO_FIELDS := ["title", "lvl", "max_hp", "max_sp", "ac", "hit", "dmg", "init", "save", "speed", "leech",
+	"skills", "weapon_lv", "armor_lv", "trinkets", "perks", "path", "tally", "mastery"]
+const EXTRA_FIELDS := ["difficulty", "stash", "contracts", "boons", "boon_offers"] # 舊存檔沒有這些，讀不到就用預設
+
+static var save_path := "user://save.dat" # 測試會改成別的檔，不碰玩家存檔
+
+var rng := RandomNumberGenerator.new()
+var difficulty := "normal"
+var party: Array[Unit] = []
+var gold := 60
+var items := {"heal": 2, "ether": 0, "bomb": 1, "oil": 1, "haste": 0, "scroll": 0}
+var round_no := 0 # 已打贏的場數
+var offers: Array = [] # 本次營地販售的飾品
+var stash: Array = [] # 打贏得到、還沒裝備的飾品
+var boons: Array = [] # 已得到的祝福
+var boon_offers: Array = [] # 等著三選一的祝福
+var points := {} # 每位英雄尚未使用的升級點
+var contracts: Array = [] # 下一場可選的挑戰
+
+
+func recruit(classes: Array) -> void:
+	for id in classes:
+		var u := Unit.make(id, Data.CLASSES[id], 0)
+		if classes.count(id) > 1:
+			u.title += " " + str(party.filter(func(x): return x.cls == id).size() + 1)
+		party.append(u)
+
+
+# ---------- 挑戰 ----------
+
+func make_contracts() -> void:
+	contracts = []
+	var n := round_no + 1
+	var mods := ["none"]
+	if Data.is_boss_round(n):
+		mods = ["boss"]
+	elif n > 1:
+		var pool := ["powder", "winter", "fog"] + (["swamp", "bloodmoon", "elite", "horde"] if n >= 4 else [])
+		for i in 2:
+			mods.append(pool.pop_at(rng.randi() % pool.size()))
+	for m in mods:
+		contracts.append(make_contract(n, m))
+
+
+func make_contract(n: int, m: String) -> Dictionary:
+	var elites := 2 if m == "elite" else (rng.randi_range(0, 1 + n / 9) if n >= 5 else 0)
+	var theme: String = {"winter": "snow", "swamp": "crypt", "bloodmoon": "ember"}.get(m, "")
+	if theme == "":
+		theme = Data.THEMES.keys()[rng.randi() % Data.THEMES.size()] if n > 1 else "sand"
+	return {"mod": m, "theme": theme, "elites": elites, "foes": Data.wave(n, rng, m),
+		"gold": roundi(Data.gold_for(n) * Data.MODS[m].gold) + elites * 12}
+
+
+## 打贏一場後結算；回傳是否該進營地
+func win(contract := {}, feats := []) -> bool:
+	round_no += 1
+	gold += prize(contract) + tips(contract, feats)
+	var m: String = contract.get("mod", "none")
+	if Data.MODS[m].has("prize") or m == "boss":
+		stash.append(_roll_trinkets(1)[0])
+	if round_no % CAMP_EVERY == 0:
+		for u in party:
+			u.level_up()
+			points[u] = 1
+		offers = _roll_trinkets(4)
+		_roll_boons()
+		make_contracts()
+		return true
+	for u in party: # 場間只有小休息
+		u.status.clear()
+		u.temp = 0
+		u.hp = mini(u.max_hp, u.hp + roundi(u.max_hp * (0.5 if boons.has("vigor") else 0.3)))
+		if boons.has("vigor"):
+			u.sp = mini(u.max_sp, u.sp + 1)
+	make_contracts()
+	return false
+
+
+## 這場實際拿到的金幣
+func prize(contract: Dictionary) -> int:
+	return roundi(contract.get("gold", Data.gold_for(round_no)) * (1.3 if boons.has("fame") else 1.0))
+
+
+## 觀眾為精彩打法多給的錢
+func tips(contract: Dictionary, feats: Array) -> int:
+	return feats.reduce(func(sum, k): return sum + roundi(prize(contract) * Data.FEATS[k].gold), 0)
+
+
+func _roll_boons() -> void:
+	var pool := Data.BOONS.keys().filter(func(k): return Data.BOONS[k].has("stat") or not boons.has(k))
+	boon_offers = []
+	for i in 3:
+		boon_offers.append(pool.pop_at(rng.randi() % pool.size()))
+
+
+func take_boon(id: String) -> void:
+	if not boon_offers.has(id):
+		return
+	boon_offers = []
+	boons.append(id)
+	var b: Dictionary = Data.BOONS[id]
+	for u in party:
+		if b.has("perk"):
+			u.perks.append(b.perk)
+		elif b.has("stat"):
+			u.set(b.stat, u.get(b.stat) + b.v)
+		u.refill()
+
+
+func _roll_trinkets(count: int) -> Array:
+	var pool := Data.TRINKETS.keys().filter(func(k): return Data.TRINKETS[k].tier <= 1 + round_no / 3)
+	var out := []
+	for i in count:
+		out.append(pool.pop_at(rng.randi() % pool.size()))
+	return out
+
+
+# ---------- 升級 ----------
+
+func can_choose_path(u: Unit) -> bool:
+	return u.lvl >= PATH_LEVEL and u.path == ""
+
+
+func upgrades(u: Unit) -> Array:
+	var c: Dictionary = Data.CLASSES[u.cls]
+	var out := []
+	if can_choose_path(u): # 流派另外送一個技能，一定比單項加成划算
+		for k in c.paths:
+			var p: Dictionary = c.paths[k]
+			out.append({"id": k, "kind": "path", "icon": Data.SKILLS[p.skills[0]].icon, "name": "流派：" + p.name,
+				"desc": "%s\n立刻學會「%s」，之後可學「%s」。" % [Data.perk_text(p.perk), Data.SKILLS[p.skills[0]].name, Data.SKILLS[p.skills[1]].name]})
+	var known: Array = c.skills + (c.paths[u.path].skills if u.path else [])
+	for k in known:
+		if not u.skills.has(k):
+			out.append({"id": k, "kind": "skill", "icon": Data.SKILLS[k].icon, "name": "學會「%s」" % Data.SKILLS[k].name, "desc": Data.SKILLS[k].desc})
+	out.append({"id": "dmg", "kind": "stat", "icon": "fist", "name": "力量", "desc": "傷害 +2、命中 +1"})
+	out.append({"id": "hp", "kind": "stat", "icon": "heart", "name": "體魄", "desc": "最大生命 +10"})
+	out.append({"id": "ac", "kind": "stat", "icon": "shield", "name": "敏捷", "desc": "防禦 +1、移動 +1 公尺"})
+	out.append({"id": "sp", "kind": "stat", "icon": "star", "name": "專注", "desc": "最大能量 +1、豁免 +1"})
+	for k in u.skills:
+		if Data.SKILLS.has(k) and not u.mastery.has(k):
+			var ways := Data.masteries(k)
+			for w in ways:
+				out.append({"id": "%s:%s" % [k, w], "kind": "mastery", "icon": Data.SKILLS[k].icon, "name": "精通「%s」" % Data.SKILLS[k].name, "desc": ways[w], "skill": k})
+	return out
+
+
+func upgrade(u: Unit, id: String) -> void:
+	if points.get(u, 0) < 1:
+		return
+	points[u] -= 1
+	var paths: Dictionary = Data.CLASSES[u.cls].paths
+	if paths.has(id):
+		u.path = id
+		u.perks.append(paths[id].perk)
+		u.skills.append(paths[id].skills[0])
+	else:
+		match id:
+			"dmg":
+				u.dmg += 2
+				u.hit += 1
+			"hp": u.max_hp += 10
+			"ac":
+				u.ac += 1
+				u.speed += 1
+			"sp":
+				u.max_sp += 1
+				u.save += 1
+			_:
+				if id.contains(":"):
+					var part := id.split(":")
+					u.mastery[part[0]] = part[1]
+				else:
+					u.skills.append(id)
+	u.refill()
+
+
+# ---------- 商店 ----------
+
+func pay(price: int) -> bool:
+	if gold < price:
+		return false
+	gold -= price
+	return true
+
+
+func weapon_price(u: Unit) -> int:
+	return 50 + 35 * u.weapon_lv
+
+
+func armor_price(u: Unit) -> int:
+	return 60 + 45 * u.armor_lv
+
+
+func buy_weapon(u: Unit) -> void:
+	if pay(weapon_price(u)):
+		u.weapon_lv += 1
+		u.hit += 1
+		u.dmg += 1
+
+
+func buy_armor(u: Unit) -> void:
+	if pay(armor_price(u)):
+		u.armor_lv += 1
+		u.ac += 1
+
+
+func buy_item(id: String) -> void:
+	if pay(Data.ITEMS[id].price):
+		items[id] += 1
+
+
+func can_wear(u: Unit, id: String) -> bool:
+	return not (Data.TRINKETS[id].has("perk") and u.perk(Data.TRINKETS[id].perk))
+
+
+func _wear(u: Unit, id: String) -> void:
+	var t: Dictionary = Data.TRINKETS[id]
+	u.trinkets.append(id)
+	if t.has("perk"):
+		u.perks.append(t.perk)
+	else:
+		u.set(t.stat, u.get(t.stat) + t.v)
+		if t.stat == "max_hp":
+			u.hp += t.v
+
+
+func buy_trinket(u: Unit, id: String) -> void:
+	if offers.has(id) and can_wear(u, id) and pay(Data.TRINKETS[id].price):
+		offers.erase(id)
+		_wear(u, id)
+		u.refill()
+
+
+func take_stash(u: Unit, id: String) -> void:
+	if stash.has(id) and can_wear(u, id):
+		stash.erase(id)
+		_wear(u, id)
+
+
+func reroll() -> void:
+	if pay(REROLL_PRICE):
+		offers = _roll_trinkets(4)
+
+
+# ---------- 存檔：在營地與選挑戰時存，戰鬥中不存 ----------
+
+func store() -> bool:
+	var heroes := []
+	for u in party:
+		var h := {"cls": u.cls, "points": points.get(u, 0), "hp": u.hp, "sp": u.sp}
+		for k in HERO_FIELDS:
+			h[k] = u.get(k)
+		heroes.append(h)
+	var data := {"version": SAVE_VERSION, "gold": gold, "items": items, "round_no": round_no, "offers": offers, "heroes": heroes}
+	for k in EXTRA_FIELDS:
+		data[k] = get(k)
+	# 先寫暫存檔再換名，寫到一半當機也不會毀掉舊存檔
+	var f := FileAccess.open(save_path + ".tmp", FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_var(data)
+	var good := f.get_error() == OK
+	f.close()
+	return good and DirAccess.rename_absolute(save_path + ".tmp", save_path) == OK
+
+
+## 沒有存檔或讀不出來都回傳 null；壞檔留在原地不刪
+static func restore() -> Run:
+	if not FileAccess.file_exists(save_path):
+		return null
+	var f := FileAccess.open(save_path, FileAccess.READ)
+	if f == null or f.get_length() < 8:
+		return null
+	var data = f.get_var()
+	if not data is Dictionary or data.get("version") != SAVE_VERSION \
+			or not data.has_all(["gold", "items", "round_no", "offers", "heroes"]) or data.heroes.is_empty():
+		return null
+	for h in data.heroes:
+		if not Data.CLASSES.has(h.get("cls")) or not h.has_all(["title", "lvl", "max_hp", "skills", "trinkets", "points"]) \
+				or not Data.SKILLS.has_all(h.skills) or not Data.TRINKETS.has_all(h.trinkets):
+			return null
+	var r := Run.new()
+	r.rng.randomize()
+	r.gold = data.gold
+	r.items.merge(data.items, true)
+	r.round_no = data.round_no
+	r.offers = data.offers
+	for k in EXTRA_FIELDS:
+		if data.has(k):
+			r.set(k, data[k])
+	r.boons = r.boons.filter(func(k): return Data.BOONS.has(k))
+	r.boon_offers = r.boon_offers.filter(func(k): return Data.BOONS.has(k))
+	for h in data.heroes:
+		var u := Unit.make(h.cls, Data.CLASSES[h.cls], 0)
+		for k in HERO_FIELDS:
+			if h.has(k):
+				u.set(k, h[k])
+		for k in u.mastery.keys(): # 改版後不存在的路線就當沒選
+			if not Data.SKILLS.has(k) or not Data.masteries(k).has(u.mastery[k]):
+				u.mastery.erase(k)
+		u.refill()
+		u.hp = clampi(h.get("hp", u.max_hp), 1, u.max_hp)
+		u.sp = clampi(h.get("sp", u.max_sp), 0, u.max_sp)
+		r.party.append(u)
+		r.points[u] = h.points
+	if r.contracts.is_empty():
+		r.make_contracts()
+	return r
+
+
+static func erase() -> void:
+	if FileAccess.file_exists(save_path):
+		DirAccess.remove_absolute(save_path)
+
+
+func dispose() -> void:
+	for u in party:
+		u.free()
+	party.clear()

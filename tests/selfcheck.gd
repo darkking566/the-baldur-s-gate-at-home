@@ -1,0 +1,384 @@
+extends SceneTree
+## 自動檢查：規則正確性，加上讓 AI 代打整輪看能不能跑完、難度會不會卡死。
+## 用法：godot --headless --path . --script res://tests/selfcheck.gd
+## 後面加 -- rules 只跑規則；-- 2 1 只跑第 2 隊的第 1 份（隊伍 0-4、每隊 0-2 三份），可以同時開多個來加速。
+
+var fails := 0
+
+
+func ok(cond: bool, what: String) -> void:
+	if not cond:
+		fails += 1
+		printerr("失敗：", what)
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var only := OS.get_cmdline_user_args()
+	if only.is_empty() or only[0] == "rules":
+		rules()
+		deep_rules()
+		feats()
+		masteries()
+		saves()
+	Unit.bare = true
+	var teams := [["fighter", "cleric", "wizard", "ranger"], ["barbarian", "rogue", "cleric", "warlock"],
+		["monk", "barbarian", "rogue", "ranger"], ["warlock", "wizard", "cleric", "fighter"], ["monk", "monk", "cleric", "cleric"]]
+	for t in teams:
+		if not only.is_empty() and only[0] != str(teams.find(t)):
+			continue
+		var got := []
+		var part := int(only[1]) if only.size() > 1 else -1
+		for i in 12:
+			if part >= 0 and i / 4 != part:
+				continue
+			got.append(play(t, i + 1))
+		got.sort()
+		print("%s：撐過 %s 場" % [t, got])
+	print("喝采 ", _feats)
+	print("自動檢查通過" if fails == 0 else "%d 項失敗" % fails)
+	quit(1 if fails else 0)
+
+
+func make_battle(id: int, party: Array[Unit], round_no: int, items := {}, contract := {}) -> Battle:
+	var b := Battle.new()
+	b.fast = true
+	b.auto = true
+	b.rng.seed = id
+	root.add_child(b)
+	b.setup(party, round_no, items, contract)
+	return b
+
+
+func rules() -> void:
+	for id in Data.CLASSES.keys() + Data.ENEMIES.keys():
+		ok(ResourceLoader.exists("res://models/%s.glb" % id), "缺少模型 " + id)
+	for id in Data.CLASSES: # 技能列上每個圖示都要分得出來
+		var c: Dictionary = Data.CLASSES[id]
+		var seen := {}
+		var hero := Unit.make(id, c, 0)
+		var bar := [Data.attack(hero).icon]
+		for k in c.skills + Data.COMMON.keys() + Data.ITEMS.keys():
+			bar.append((Data.SKILLS.get(k, Data.COMMON.get(k, Data.ITEMS.get(k)))).icon)
+		for path in c.paths:
+			for k in c.paths[path].skills:
+				bar.append(Data.SKILLS[k].icon)
+		for i in bar:
+			ok(not seen.has(i), "%s 有兩個一樣的圖示：%s" % [id, i])
+			seen[i] = true
+		hero.free()
+	for i in 40:
+		var run := Run.new()
+		run.recruit(["fighter", "rogue", "wizard", "cleric"])
+		var b := make_battle(i, run.party, 1 + i % 12)
+		var ar := b.arena
+		var u := run.party[0]
+		for x in b.units:
+			ok(not ar.grid.is_point_solid(ar.cell(x.position)), "出生點可站立")
+		for q in ar.platforms:
+			var topc := ar.grounded(Vector3(q.get_center().x, 0, q.get_center().y))
+			var p := ar.path(u.position, topc, []) # 不算站在上面的單位
+			ok(Arena.flat(p[-1], topc) < 0.6, "高台走得上去")
+			for k in range(1, p.size()):
+				ok(absf(p[k].y - p[k - 1].y) < 0.4, "路徑不會穿過高台側面")
+				ok(Arena.flat(p[k], p[k - 1]) < 0.6, "路徑連續")
+			# 站在高台邊把人往外推，一定會摔下去
+			for r in ar.ramps:
+				if not q.grow(0.1).intersects(r.rect):
+					continue
+				var out := Vector3(-r.dir.x, 0, -r.dir.y)
+				var edge := topc + out * (absf(r.dir.dot(q.size)) / 2 - 0.6)
+				ok(ar.shove(edge, out, 4.0, []).y < 0.1, "推下高台會落地")
+		var e: Unit = b.units[4]
+		for x in b.units.duplicate(): # 只留單純的對手，算式才好核對
+			if x.team != 0 and x != e:
+				b.units.erase(x)
+				x.free()
+		b.surfaces.clear()
+		e.perks.clear()
+		e.res = {}
+		e.boss = false
+		u.position = Vector3(0, 0, 9)
+		e.position = Vector3(0, 0, 8)
+		var s := Data.resolve(u, Data.attack(u))
+		var o := b.odds(u, s, e, u.position)
+		ok(is_equal_approx(o.p, (21 - (e.ac - u.hit)) / 20.0), "命中率公式")
+		e.status["prone"] = 1
+		ok(b.odds(u, s, e, u.position).p > o.p, "倒地目標比較好打")
+		u.status["disengage"] = 1
+		var away := PackedVector3Array([Vector3(0, 0, 9), Vector3(0, 0, 11)])
+		e.status.clear()
+		e.reaction = true
+		e.atk = [1, 6, 1.8]
+		ok(b._leaving(u, away[0], away[1]).is_empty(), "撤離不觸發藉機攻擊")
+		u.status.clear()
+		ok(b._leaving(u, away[0], away[1]).has(e), "離開會觸發藉機攻擊")
+		b.hurt(u, 9999, e, "")
+		ok(not u.alive() and u.hp == 0, "倒下")
+		b._apply(run.party[3], Data.resolve(run.party[3], Data.SKILLS.cure), u, u.position)
+		ok(u.alive() and u.hp <= u.max_hp, "治療能救起")
+		for x in run.party:
+			b.remove_child(x)
+		b.free()
+		run.dispose()
+	var r := Run.new()
+	r.gold = 10
+	r.recruit(["fighter"])
+	r.buy_weapon(r.party[0])
+	ok(r.gold == 10 and r.party[0].weapon_lv == 0, "錢不夠不能買")
+	r.dispose()
+
+
+## 地面效果、火藥桶、召喚、首領狂暴等互動
+func deep_rules() -> void:
+	for i in 12:
+		var run := Run.new()
+		run.recruit(["wizard", "fighter", "warlock", "monk"])
+		var b := make_battle(i, run.party, 3)
+		b.units.filter(func(x): return x.team == 2).map(func(x): x.hp = 0)
+		b.surfaces.clear()
+		var u := run.party[0]
+		var boss: Unit = b.units.filter(func(x): return x.boss)[0]
+		var spot := b.arena.nearest_free(Vector3(0, 0, 8), [])
+		b.active = u
+		b.add_surface("oil", spot, 2.0, 4, 0)
+		b.ignite(spot, 1.0)
+		ok(b.surfaces.size() == 1 and b.surfaces[0].id == "fire", "油碰到火會變成火")
+		b.add_surface("ice", spot, 2.0, 4, 0)
+		ok(b.surfaces.size() == 1 and b.surfaces[0].id == "ice", "冰會蓋掉火")
+		b.ignite(spot, 1.0)
+		ok(b.surfaces.is_empty(), "火會融化冰")
+		var foe: Unit = b.units.filter(func(x): return x.team == 1 and not x.boss)[0]
+		foe.max_hp = 500
+		foe.hp = 500
+		foe.res = {}
+		foe.position = spot
+		for x in run.party:
+			x.position = Vector3(-9, 0, 5)
+		var keg := Unit.make("barrel", Data.ENEMIES.barrel, 2)
+		b._place(keg, spot + Vector3(1.5, 0, 0))
+		b.hurt(keg, 50, u, "", "fire")
+		ok(not keg.alive() and foe.hp < 500, "火藥桶爆炸會波及旁邊")
+		b.hurt(boss, boss.hp / 2 + 5, u, "")
+		ok(boss.has("enrage"), "首領半血後狂暴")
+		var before := [b.units.size(), b.surfaces.size()]
+		b.order.assign(b.units.filter(func(x): return x.team != 2))
+		boss.cls = Data.BOSS_ORDER[i % 5]
+		b._phases()
+		ok(boss.used.has("battle_phase"), "第二階段會發動")
+		if boss.cls in ["ogre", "lich"]:
+			ok(b.units.size() == before[0] + 2, "第二階段叫來兩個手下")
+		elif boss.cls in ["demon", "drake"]:
+			ok(b.surfaces.size() > before[1], "第二階段改變地面")
+		var count := b.units.size()
+		b._phases()
+		ok(b.units.size() == count, "第二階段只發動一次")
+		for x in run.party:
+			x.position = Vector3(-9, 0, 5)
+		boss.begin_turn(false)
+		ok(boss.action == 2, "狂暴多一個動作")
+		b.afflict(boss, "stun", 1, u)
+		ok(not boss.has("stun"), "首領不會被暈眩")
+		b.afflict(foe, "stun", 1, u)
+		foe.begin_turn(false)
+		ok(foe.action == 0 and foe.move == 0, "暈眩不能行動")
+		b.order.assign(run.party)
+		b._summon(run.party[2], "imp", 1)
+		var imp: Unit = b.units[-1]
+		ok(imp.owner_unit == run.party[2] and b.order.has(imp), "召喚物加入行動順序")
+		ok(b.afford(run.party[2], Data.resolve(run.party[2], Data.SKILLS.imp, "imp")) != "", "召喚數量有上限")
+		for x in run.party:
+			x.hp = 0
+		ok(b.winner() == 1, "只剩召喚物算輸")
+		var hero := run.party[1]
+		hero.hp = 10
+		hero.temp = 6
+		b.hurt(hero, 8, null, "")
+		ok(hero.hp == 8 and hero.temp == 0, "護盾值先吸收傷害")
+		hero.perks.append("phoenix")
+		b.hurt(hero, 999, null, "")
+		ok(hero.alive(), "不死鳥會救一次")
+		b.hurt(hero, 999, null, "")
+		ok(not hero.alive(), "不死鳥只救一次")
+		for x in run.party:
+			b.remove_child(x)
+		b.free()
+		run.dispose()
+	# 每個技能、道具都實際放一次，確認不會出錯
+	for id in Data.SKILLS.keys() + Data.ITEMS.keys():
+		var run := Run.new()
+		run.recruit(["fighter", "ranger", "wizard", "cleric"])
+		var b := make_battle(7, run.party, 4, {"heal": 9, "ether": 9, "bomb": 9, "oil": 9, "haste": 9, "scroll": 9})
+		var u := run.party[0]
+		b.active = u
+		b.order.assign(b.units)
+		var s := Data.resolve(u, Data.SKILLS.get(id, Data.ITEMS.get(id)), id)
+		if Data.ITEMS.has(id):
+			s.item = id
+		ok(ResourceLoader.exists("res://icons/%s.svg" % s.icon), "圖示存在：" + s.icon)
+		u.sp = 9
+		u.hp = 20
+		u.begin_turn(false)
+		var foe: Unit = b.units.filter(func(x): return x.team == 1)[0]
+		foe.position = b.arena.nearest_free(u.position + Vector3(0, 0, -1.3), b.others(foe))
+		var t: Unit = {"foe": foe, "ally": run.party[1], "self": u, "ground": null}[s.tgt]
+		run.party[1].hp = 5
+		run.party[1].position = b.arena.nearest_free(u.position + Vector3(1.4, 0, 0), b.others(run.party[1]))
+		var sp := u.sp
+		b.use(u, s, t, b.arena.nearest_free(Vector3(0, 0, 7), b.others(u)))
+		ok(u.sp == sp - s.sp or s.has("gain") or s.has("dash"), "會扣能量：" + id)
+		if s.has("heal") and s.tgt == "ally":
+			ok(run.party[1].hp > 5, "治療有效：" + id)
+		for x in run.party:
+			b.remove_child(x)
+		b.free()
+		run.dispose()
+
+
+var _feats := {} # 自動對戰裡各種精彩打法出現幾次
+
+func feats() -> void:
+	var run := Run.new()
+	run.recruit(["fighter", "ranger", "wizard", "cleric"])
+	var b := make_battle(3, run.party, 1, run.items, {"mod": "none", "theme": "sand", "foes": ["goblin", "goblin", "goblin", "goblin"]})
+	var foes := b.units.filter(func(x): return x.team == 1)
+	b.active = run.party[0]
+	b.hurt(foes[0], 999, run.party[0], "")
+	ok(b.feats.is_empty(), "普通擊倒沒有喝采")
+	b.hurt(foes[1], 999, run.party[0], "重擊")
+	ok(b.feats == ["finish", "chain"], "重擊終結與連斬")
+	b.hurt(foes[2], 999, null, "摔落")
+	b.hurt(foes[3], 999, null, "爆炸")
+	ok(b.feats == ["finish", "chain", "trick"], "場地擊倒只算一次")
+	var c := {"mod": "none", "gold": 100}
+	ok(run.tips(c, b.feats) == 45, "打賞按獎金比例")
+	var had := run.gold
+	run.win(c, b.feats)
+	ok(run.gold == had + 145, "打賞會入帳")
+	for x in run.party:
+		b.remove_child(x)
+	b.free()
+	run.dispose()
+
+
+## 每一條精通都真的有改到數值，而且不會動到原始資料
+func masteries() -> void:
+	var raw := var_to_str(Data.SKILLS)
+	for c in Data.CLASSES:
+		var u := Unit.make(c, Data.CLASSES[c], 0)
+		var all: Array = Data.CLASSES[c].skills.duplicate()
+		for p in Data.CLASSES[c].paths.values():
+			all += p.skills
+		for k in all:
+			for w in Data.masteries(k):
+				u.mastery = {}
+				var before := Data.resolve(u, Data.SKILLS[k], k)
+				u.mastery = {k: w}
+				var after := Data.resolve(u, Data.SKILLS[k], k)
+				var said: String = after.mastery
+				after.erase("mastery")
+				ok(after != before and said != "" and after.sp >= 0, "精通有效果：%s %s" % [k, w])
+		u.free()
+	ok(var_to_str(Data.SKILLS) == raw, "精通不會改到技能原始資料")
+
+
+func saves() -> void:
+	Run.save_path = "user://selfcheck.dat"
+	Run.erase()
+	ok(Run.restore() == null, "沒有存檔時不會硬讀")
+	var r := Run.new()
+	r.recruit(["fighter", "rogue", "rogue", "wizard"])
+	for i in 3:
+		r.win({"mod": "elite"} if i == 1 else {})
+	ok(r.store(), "可以存檔")
+	r.gold = 999
+	r.buy_trinket(r.party[1], r.offers[0])
+	r.buy_weapon(r.party[0])
+	r.upgrade(r.party[3], "wave")
+	r.buy_item("bomb")
+	ok(r.store(), "可以覆蓋舊存檔")
+	ok(r.boon_offers.size() == 3, "打贏首領可以三選一祝福")
+	r.boon_offers = ["storm", "might", "fame"]
+	r.take_boon("storm")
+	r.take_boon("might")
+	ok(r.boons == ["storm"] and r.party.all(func(x): return x.perk("storm")), "祝福只能選一個，全隊生效")
+	r.boon_offers = ["storm", "might", "fame"]
+	r.take_boon("fame")
+	ok(r.prize({"gold": 100}) == 130, "聲名遠播多三成金幣")
+	r._roll_boons()
+	ok(not r.boon_offers.has("storm"), "特殊祝福不會重複出現")
+	r.points[r.party[2]] = 1
+	r.party[2].lvl = 3
+	r.upgrade(r.party[2], "assassin")
+	ok(r.party[2].perk("opener") and r.party[2].skills.has("ambush"), "選流派會得到被動與技能")
+	r.points[r.party[3]] = 1
+	r.upgrade(r.party[3], "fireball:reach")
+	ok(r.party[3].mastery == {"fireball": "reach"} and not r.upgrades(r.party[3]).any(func(o): return o.get("skill", "") == "fireball"), "每招只能精通一次")
+	ok(r.store(), "流派與精通可以存檔")
+	var l := Run.restore()
+	ok(l != null, "可以讀檔")
+	if l:
+		ok([l.gold, l.items, l.round_no, l.offers, l.stash, l.contracts, l.difficulty, l.boons, l.boon_offers] == [r.gold, r.items, r.round_no, r.offers, r.stash, r.contracts, r.difficulty, r.boons, r.boon_offers], "進度一致")
+		for i in 4:
+			for k in Run.HERO_FIELDS + ["cls", "hp", "sp", "sneak", "atk"]:
+				ok(l.party[i].get(k) == r.party[i].get(k), "英雄欄位一致：" + k)
+			ok(l.points[l.party[i]] == r.points[r.party[i]], "升級點一致，不能重複領")
+		l.dispose()
+	r.dispose()
+	var f := FileAccess.open(Run.save_path, FileAccess.WRITE)
+	f.store_var({"version": 1, "gold": 5})
+	f.close()
+	ok(Run.restore() == null and FileAccess.file_exists(Run.save_path), "壞檔讀不出來，但不會被刪")
+	Run.erase()
+	ok(not FileAccess.file_exists(Run.save_path), "可以刪除存檔")
+
+
+func play(team: Array, id: int) -> int:
+	var run := Run.new()
+	run.rng.seed = id
+	run.recruit(team)
+	while run.round_no < 40:
+		if run.contracts.is_empty():
+			run.make_contracts()
+		var contract: Dictionary = run.contracts[run.rng.randi() % run.contracts.size()]
+		var b := make_battle(id * 1000 + run.round_no, run.party, run.round_no + 1, run.items, contract)
+		b.run()
+		ok(b.over, "戰鬥會分出勝負（第 %d 場）" % (run.round_no + 1))
+		var win := b.winner() == 0
+		var feats := b.feats
+		for u in run.party:
+			b.remove_child(u)
+		b.free()
+		if not win:
+			if OS.has_environment("WHY"):
+				print("  死於 %d %s %s" % [run.round_no + 1, contract.mod, contract.foes])
+			break
+		for k in feats:
+			_feats[k] = _feats.get(k, 0) + 1
+		var camp := run.win(contract, feats)
+		for k in run.stash.duplicate():
+			run.take_stash(run.party[run.rng.randi() % 4], k)
+		if camp:
+			run.take_boon(run.boon_offers[run.rng.randi() % run.boon_offers.size()])
+			for u in run.party:
+				var opts := run.upgrades(u)
+				var only := OS.get_environment("DEEP") # 量平衡用：1 = 能精通就精通，其他 = 只選代號這樣結尾的升級
+				if only != "" and opts[0].kind != "path":
+					var deep := opts.filter(func(o): return o.kind == "mastery" if only == "1" else o.id.ends_with(only))
+					if not deep.is_empty():
+						opts = [deep[run.rng.randi() % deep.size()]]
+				run.upgrade(u, opts[run.rng.randi() % (2 if opts.size() > 1 and opts[0].kind != "stat" else opts.size())].id)
+			while run.items.heal < 3 and run.gold >= 25:
+				run.buy_item("heal")
+			for i in 8:
+				var u: Unit = run.party[run.rng.randi() % 4]
+				if i % 2 == 0:
+					run.buy_weapon(u)
+				else:
+					run.buy_armor(u)
+	var n := run.round_no
+	run.dispose()
+	return n
