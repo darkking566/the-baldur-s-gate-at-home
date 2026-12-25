@@ -17,8 +17,10 @@ static var _spin: Shader
 static var _mat := {}
 static var _bubble: Shader
 ## 身體的材質決定打擊聲與噴出來的東西；沒列的都是血肉
-const STUFF := {"fighter": "metal", "cleric": "metal", "warden": "metal", "skeleton": "bone", "lich": "bone", "wraith": "ghost", "barrel": "wood"}
-const BLOOD := {"spider": Color("5c7a14"), "demon": Color("d8480c"), "salamander": Color("d8480c"), "imp": Color("b03008"), "drake": Color("2a6f9c")}
+const STUFF := {"fighter": "metal", "cleric": "metal", "warden": "metal", "skeleton": "bone", "lich": "bone", "wraith": "ghost", "barrel": "wood", "banshee": "ghost", "reaper": "ghost", "phantom": "ghost",
+	"champion": "metal", "bloodknight": "metal", "golem": "bone", "gargoyle": "bone"}
+const BLOOD := {"spider": Color("5c7a14"), "demon": Color("d8480c"), "salamander": Color("d8480c"), "imp": Color("b03008"), "drake": Color("2a6f9c"),
+	"matron": Color("5c7a14"), "spiderling": Color("5c7a14"), "slime": Color("4f9c2a"), "slimelet": Color("4f9c2a"), "hound": Color("d8480c")}
 const HEAVY := ["execute", "launch", "palm", "bloodcut", "smite", "stunfist", "throat"]
 
 var chain := 0 # 連發招式的第幾發；第二發起不再重新吟唱
@@ -390,6 +392,37 @@ func ring(at: Vector3, r: float, color: Color, time := 0.45, texture := "wave") 
 	tw.chain().tween_callback(x.queue_free)
 
 
+## 場上等人撿的寶石：發光的八面體，慢慢轉、上下浮
+func gem(at: Vector3, c: Color) -> Node3D:
+	var root := Node3D.new()
+	root.position = at
+	add_child(root)
+	var cut := SphereMesh.new()
+	cut.radial_segments = 6
+	cut.rings = 1
+	cut.radius = 0.28
+	cut.height = 0.8
+	var n := _glow_mesh(cut, c, 0.9)
+	n.position.y = 0.9
+	n.reparent(root, false)
+	var dust := particles(c, {"n": 14, "life": 1.2, "speed": 0.4, "gravity": 0.6, "size": 0.12, "loop": true})
+	dust.position.y = 0.5
+	root.add_child(dust)
+	var glow := decal(at, 0.9, "rune", c, 1.6)
+	glow.reparent(root)
+	var light := OmniLight3D.new()
+	light.light_color = c
+	light.light_energy = 1.5
+	light.omni_range = 3.5
+	light.position.y = 1.0
+	root.add_child(light)
+	var tw := n.create_tween().set_loops()
+	tw.tween_property(n, "position:y", 1.1, 1.0).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(n, "position:y", 0.9, 1.0).set_trans(Tween.TRANS_SINE)
+	n.create_tween().set_loops().tween_property(n, "rotation:y", TAU, 3.0).from(0.0)
+	return root
+
+
 func _glow_mesh(mesh: Mesh, color: Color, hot := 2.5) -> MeshInstance3D:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -598,9 +631,9 @@ func cast(u: Unit, s: Dictionary, t: Unit, p: Vector3, hits: Array) -> void:
 			Sound.play("cast")
 			await u.body.chant().finished
 	if s.has("line"):
-		await _beam(u, battle.line_end(s, u.position, p), s, c)
+		await _beam(u, battle.line_end(s, s.get("from", u.position), p), s, c)
 	elif s.r > 0:
-		await _area(u, u.position if s.tgt == "self" else p, s, c)
+		await _area(u, s.get("from", u.position) if s.tgt == "self" else p, s, c)
 	elif s.tgt == "foe":
 		await _projectile(u, p + Vector3.UP * (0.95 * t.size if t else 0.5), s)
 		if s.has("drain"):
@@ -635,7 +668,8 @@ func _aura(u: Unit, c: Color) -> void:
 
 func _projectile(u: Unit, to: Vector3, s: Dictionary) -> void:
 	var c: Color = Data.ELEMS[s.elem].color
-	var from := u.position + Vector3.UP * 1.05 * u.size + (to - u.position).normalized() * 0.5
+	var base: Vector3 = s.get("from", u.position)
+	var from := base + Vector3.UP * 1.05 * u.size + (to - base).normalized() * 0.5
 	var arrow := u.weapon == "bow" and s.has("weapon")
 	var n: Node3D
 	if arrow:
@@ -753,7 +787,7 @@ func _lob(u: Unit, p: Vector3, c: Color) -> void:
 
 
 func _beam(u: Unit, end: Vector3, s: Dictionary, c: Color) -> void:
-	var a := u.position + Vector3.UP * 1.0
+	var a: Vector3 = s.get("from", u.position) + Vector3.UP * 1.0
 	var b := Vector3(end.x, a.y, end.z)
 	if u.weapon == "bow":
 		Sound.play("arrow")
@@ -765,7 +799,7 @@ func _beam(u: Unit, end: Vector3, s: Dictionary, c: Color) -> void:
 		for i in int(len * 2.2):
 			var k := (i + 0.5) / int(len * 2.2)
 			spots.append([a.lerp(b, k) + Vector3(randf_range(-0.45, 0.45), 0, randf_range(-0.45, 0.45)) * s.line, k * 0.16])
-		_erupt(spots, "ice", 1.25, u.position)
+		_erupt(spots, "ice", 1.25, a)
 	var n := _column(len, s.line * (0.5 if s.elem != "cold" else 0.28), c, false)
 	n.position = a.lerp(b, 0.5)
 	n.look_at(b)
@@ -1323,7 +1357,8 @@ func status(x: Unit, id: String) -> void:
 	x.body.refresh(x)
 	var c: Color = {"poison": Color("9be04a"), "burn": Color("ff7a2a"), "slow": Color("7fd4ff"), "rooted": Color("7fd4ff"), "stun": Color("ffe27a"),
 		"hex": Color("c063e8"), "fear": Color("a57ad8"), "rout": Color("ffd27a"), "hidden": Color("5a4a80"),
-		"rage": Color("ff4a2e"), "taunt": Color("ff7a3a"), "guard": Color("7ab8ff"), "haste": Color("ffb03a"), "undying": Color("ff5a7a"), "regen": Color("7fe08a"), "mark": Color("ff5a4a"), "disengage": Color("8fe0d0")}.get(id, Color("ffe6a8"))
+		"rage": Color("ff4a2e"), "taunt": Color("ff7a3a"), "guard": Color("7ab8ff"), "haste": Color("ffb03a"), "undying": Color("ff5a7a"), "regen": Color("7fe08a"), "mark": Color("ff5a4a"), "sunder": Color("c79a6a"), "open": Color("ff7a5a"),
+		"endure": Color("9fd0ff"), "zest": Color("ffd24a"), "quick": Color("8fe0d0"), "barbs": Color("9bd05a"), "fervor": Color("ff4a2e"), "disengage": Color("8fe0d0")}.get(id, Color("ffe6a8"))
 	burst(x.position + Vector3.UP * 1.1 * x.size, c, {"n": 18, "speed": 2.2, "size": 0.2, "gravity": 0.8, "life": 0.8, "tex": "smoke" if id == "hidden" else "star"})
 	if not Look.STATUS_ICON.has(id):
 		return
@@ -1425,14 +1460,15 @@ func enrage(x: Unit) -> void:
 
 ## 首領第二階段：先聚氣，再爆發
 func phase(x: Unit) -> void:
-	var c: Color = {"ogre": Color("ffb060"), "demon": Color("ff5a1a"), "lich": Color("a85af0"), "minotaur": Color("e0a070"), "drake": Color("8fe0ff")}[x.cls]
+	var c: Color = {"ogre": Color("ffb060"), "demon": Color("ff5a1a"), "lich": Color("a85af0"), "minotaur": Color("e0a070"), "drake": Color("8fe0ff"),
+		"matron": Color("a8d84a"), "warlord": Color("ff6a3a"), "archmage": Color("7fa8ff"), "reaper": Color("9a7ae0"), "champion": Color("ffd24a")}[x.cls]
 	var at := x.position + Vector3.UP * 1.2 * x.size
 	Sound.play("cast")
 	ring(x.position, 3.2, c, 0.9, "rune")
 	burst(at, c, {"n": 70, "speed": 3.0, "size": 0.3, "gravity": 2.0, "life": 0.8, "burst": 0.2, "box": true, "disc": 1.6})
 	await x.body.chant().finished
 	Sound.play("roar")
-	Sound.play({"demon": "explosion", "lich": "dark", "drake": "ice"}.get(x.cls, "quake"))
+	Sound.play({"demon": "explosion", "lich": "dark", "drake": "ice", "matron": "gas", "archmage": "zap", "reaper": "dark", "champion": "holy"}.get(x.cls, "quake"))
 	for k in 3:
 		ring(x.position, 3.0 + k * 2.0, c, 0.5 + k * 0.18)
 	flash(at, c, 9.0, 14.0, 0.8)
@@ -1525,6 +1561,45 @@ func summon(at: Vector3, x: Unit) -> void:
 	create_tween().tween_property(x.body, "scale", Vector3.ONE, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
+## 火圈賽的火圈：縮小時換一圈新的
+var _ring: Node3D
+
+func fire_ring(r: float) -> void:
+	if _ring:
+		fade_surface(_ring)
+	_ring = Node3D.new()
+	add_child(_ring)
+	var hoop := TorusMesh.new()
+	hoop.inner_radius = r - 0.12
+	hoop.outer_radius = r + 0.12
+	hoop.rings = 96
+	var line := _glow_mesh(hoop, Color("ff6a1f"), 2.2)
+	line.reparent(_ring, false)
+	line.position.y = 0.05
+	line.scale.y = 0.3
+	var fire := particles(Color("ff5a18"), {"hot": 1.0, "tex": "flame", "up": true, "n": int(r * 20), "life": 0.75, "speed": 1.3, "dir": Vector3.UP, "spread": 8.0, "gravity": 1.2, "size": 1.1, "loop": true, "box": true, "disc": r + 0.2, "damp": 0.1})
+	fire.process_material.emission_ring_inner_radius = r - 0.2
+	fire.visibility_aabb = AABB(Vector3(-r, -1, -r) * 1.2, Vector3(r * 2, 4, r * 2) * 1.2)
+	_ring.add_child(fire)
+
+
+## 下回合會落雷的記號
+func strike_mark(at: Vector3) -> Node3D:
+	var x := decal(at, Battle.STRIKE_R, "rune", Color(0.75, 0.8, 1.0, 0.95), 2.0)
+	var tw := x.create_tween().set_loops()
+	tw.tween_property(x, "emission_energy", 0.5, 0.5)
+	tw.tween_property(x, "emission_energy", 2.6, 0.5)
+	return x
+
+
+func strike(at: Vector3) -> void:
+	arc(at + Vector3(randf_range(-2, 2), 14, -2), at, Color("bcd0ff"))
+	ring(at, 2.6, Color("bcd0ff"))
+	flash(at + Vector3.UP, Color("cfe0ff"), 10.0, 14.0, 0.4)
+	burst(at + Vector3.UP * 0.2, Color("bcd0ff"), {"n": 40, "speed": 6.0, "size": 0.24, "tex": "star"})
+	shake(0.5)
+
+
 # ---------- 地面效果 ----------
 
 func surface(sf: Dictionary) -> Node3D:
@@ -1577,7 +1652,9 @@ func fade_surface(n: Node3D) -> void:
 			c.emitting = false
 	var tw := create_tween().set_parallel()
 	for c in n.get_children():
-		if c is Decal:
+		if c is MeshInstance3D:
+			c.hide()
+		elif c is Decal:
 			tw.tween_property(c, "modulate:a", 0.0, 0.8)
 			tw.tween_property(c, "emission_energy", 0.0, 0.8)
 		elif c is OmniLight3D:

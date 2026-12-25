@@ -10,7 +10,8 @@ const GREEN := Color("7fd08a")
 const BLUE := Color("6fb7f0")
 const STATUS_ICON := {"prone": "down", "rooted": "chain", "slow": "snow", "stun": "star", "poison": "drop", "burn": "fire", "fear": "skull", "rout": "boot", "mark": "target",
 	"hex": "eye", "taunt": "roar", "rage": "axe", "bless": "sun", "guard": "shield", "hidden": "moon", "haste": "hourglass", "undying": "heart",
-	"regen": "cross", "enrage": "horns", "disengage": "back"}
+	"regen": "cross", "enrage": "horns", "disengage": "back",
+	"sunder": "hammer", "open": "ambush", "endure": "dome", "zest": "banner", "quick": "wind", "barbs": "fang", "fervor": "rage"}
 
 static var _theme: Theme
 static var _title: SystemFont
@@ -135,7 +136,7 @@ static func _btn(bg: Color, border: Color) -> StyleBoxTexture:
 
 ## 單位頭像：每種單位只渲染一次
 static func face(u: Unit, host: Node) -> Texture2D:
-	var key := u.cls + u.affix
+	var key := u.cls + ("*" if u.affixes else "")
 	if not _faces.has(key) or not is_instance_valid(_faces[key]):
 		var v := stage(u, Vector2i(160, 160), true)
 		host.get_tree().root.add_child(v)
@@ -168,12 +169,12 @@ static func stage(u: Unit, px: Vector2i, close: bool) -> SubViewport:
 		fig.process_mode = Node.PROCESS_MODE_DISABLED
 		if fig.weapon: # 大頭照不讓武器擋臉
 			fig.weapon.hide()
-	if u.affix != "":
+	if u.affixes:
 		fig.elite_glow()
 	var cam := Camera3D.new()
 	cam.fov = 30
 	v.add_child(cam)
-	var low: bool = u.look in ["wolf", "spider", "lizard", "barrel"]
+	var low: bool = u.look in ["wolf", "spider", "lizard", "barrel", "slime"]
 	var eye := Vector3(0.52, 1.64, -1.62) if close else Vector3(0, 1.35, -4.4)
 	var mark := Vector3(0, 1.57, 0) if close else Vector3(0, 0.98, 0)
 	if low:
@@ -206,6 +207,8 @@ static func cost_text(s: Dictionary) -> String:
 		t += "．%d 能量" % s.sp
 	if s.get("hp_cost", 0.0) > 0:
 		t += "．%d%% 生命" % roundi(s.hp_cost * 100)
+	if s.get("cd", 0) > 0:
+		t += "．冷卻 %d 回合" % s.cd
 	return t
 
 
@@ -229,6 +232,10 @@ static func skill_text(s: Dictionary) -> String:
 	if s.has("surf"):
 		var sf: Dictionary = Data.SURFACES[s.surf[0]]
 		t += "\n[color=#%s]%s地面[/color]：%s" % [sf.color.lightened(0.3).to_html(false), sf.name, sf.desc]
+	if s.pow != 0.0:
+		t += "\n威力 [b]%+d%%[/b]" % roundi(s.pow * 100)
+	for id in s.g:
+		t += "\n[color=#%s]◆ %s[/color]：%s" % [Gems.KINDS[Gems.GEMS[id].kind].color.to_html(false), Gems.GEMS[id].name, Gems.desc(id)]
 	if s.has("mastery"):
 		t += "\n[color=#ffd873]★ 精通：%s[/color]" % s.mastery
 	return t
@@ -238,8 +245,10 @@ static func unit_text(u: Unit) -> String:
 	var t := "[font_size=21]%s[/font_size]" % u.title
 	if u.boss:
 		t += "　[color=#ff8a5a]首領[/color]"
-	elif u.affix != "":
+	elif u.affixes:
 		t += "　[color=#ffc04a]精英[/color]"
+	if u.team != 2:
+		t += "　%d 級" % u.lvl
 	t += "\n生命 %d/%d%s　防禦 %d\n命中 %+d　豁免 %+d　移動 %d" % [u.hp, u.max_hp, "（護盾 %d）" % u.temp if u.temp > 0 else "", u.armor(), u.hit, u.save_bonus(), u.speed]
 	if u.atk[2] > 0:
 		t += "\n攻擊 %dd%d%+d %s%s" % [u.atk[0], u.atk[1], u.dmg, Data.ELEMS[u.elem].name, "．遠程" if u.atk[2] > 3 else ""]
@@ -259,8 +268,14 @@ static func unit_text(u: Unit) -> String:
 		var way: Dictionary = Data.STYLES.get(Data.ENEMIES[u.cls].get("style", ""), {})
 		if way:
 			t += "\n[color=#d8b25c]%s[/color]：%s" % [way.name, way.desc]
+		if u.skills:
+			t += "\n[color=#d8b25c]招式（能量 %d）[/color]：%s" % [u.sp, "、".join(u.skills.map(func(k): return Data.SKILLS[k].name))]
+	var shown := u.affixes.map(func(k): return Data.AFFIXES[k].get("perk", "")) # 詞綴那行已經說明過
+	for k in u.affixes:
+		t += "\n[color=#ffc04a]◆ %s[/color]：%s" % [Data.AFFIXES[k].name.trim_suffix("的"), Data.affix_desc(k)]
 	for k in u.traits():
-		t += "\n[color=#d8b25c]%s[/color]：%s" % [Data.PERKS[k].name, Data.PERKS[k].desc]
+		if not shown.has(k):
+			t += "\n[color=#d8b25c]%s[/color]：%s" % [Data.PERKS[k].name, Data.PERKS[k].desc]
 	for k in u.status:
 		var st: Dictionary = Data.STATUS[k]
 		t += "\n[color=#%s]%s%s[/color]：%s" % ["ff9f7a" if st.has("bad") else "8df0a0", st.name, "" if k == "enrage" else "（%d）" % u.status[k], st.desc]

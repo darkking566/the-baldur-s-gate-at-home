@@ -3,15 +3,17 @@ extends RefCounted
 ## 一輪挑戰的進度：隊伍、金幣、道具、場次、下一場的挑戰選項，以及營地裡的購買與升級規則。
 
 const CAMP_EVERY := 3
-const PATH_LEVEL := 2
+const POINTS := 4 # 每次營地每人幾點天賦
+const RESPEC_PRICE := 40
 const REROLL_PRICE := 20
 const SHOP_SIZE := 6
 const ITEM_MAX := 2 # 每種道具全隊最多帶幾份：少而強，不用囤
+const TITLE_ROUND := 15 # 第幾場是冠軍戰
 const SAVE_VERSION := 1
 const HERO_FIELDS := ["title", "lvl", "max_hp", "max_sp", "ac", "hit", "dmg", "init", "save", "speed", "leech",
-	"skills", "weapon_lv", "armor_lv", "gear", "perks", "path", "tally", "mastery",
+	"skills", "weapon_lv", "armor_lv", "gear", "perks", "path", "tally", "mastery", "start", "talents", "sockets", "holes", "souls",
 	"crit", "start_temp", "shove_far", "cure", "area", "reach"]
-const EXTRA_FIELDS := ["difficulty", "stash", "contracts", "boons", "boon_offers"] # 舊存檔沒有這些，讀不到就用預設
+const EXTRA_FIELDS := ["difficulty", "stash", "contracts", "boons", "boon_offers", "gems", "gem_offers", "gem_picks", "new_gems", "event", "met", "crown", "crowned"] # 舊存檔沒有這些，讀不到就用預設
 
 static var save_path := "user://save.dat" # 測試會改成別的檔，不碰玩家存檔
 
@@ -19,15 +21,23 @@ var rng := RandomNumberGenerator.new()
 var difficulty := "normal"
 var party: Array[Unit] = []
 var gold := 60
-var items := {"heal": 1, "ether": 0, "bomb": 1, "oil": 1, "haste": 0, "scroll": 0}
+var items := {"heal": 1, "ether": 0, "bomb": 1, "oil": 1, "haste": 0, "scroll": 0, "antidote": 0, "flash": 0, "smoke": 0}
 var round_no := 0 # 已打贏的場數
 var offers: Array = [] # 本次營地販售的裝備
 var stash: Array = [] # 背包：還沒穿上的裝備
 var loot: Array = [] # 剛打贏的這場掉了什麼，只給畫面看
 var boons: Array = [] # 已得到的祝福
 var boon_offers: Array = [] # 等著三選一的祝福
-var points := {} # 每位英雄尚未使用的升級點
+var points := {} # 每位英雄尚未使用的天賦點
+var gems: Array = [] # 袋子裡還沒裝上的寶石
+var gem_offers: Array = [] # 本次營地販售的寶石
+var gem_picks: Array = [] # 等著三選一的寶石（首領或三換一）
+var new_gems: Array = [] # 上一場剛拿到的，畫面提示用
 var contracts: Array = [] # 下一場可選的挑戰
+var event := "" # 等著選擇的奇遇，見 Events.TABLE
+var met: Array = [] # 遇過的奇遇，全部遇過才會重複
+var crown := false # 剛贏下冠軍戰，等著選要退場還是繼續
+var crowned := false # 這支隊伍拿過冠軍
 
 
 ## alts 和 classes 一一對應：true 表示用另一套起手技能
@@ -37,6 +47,7 @@ func recruit(classes: Array, alts := []) -> void:
 		var u := Unit.make(id, Data.CLASSES[id], 0)
 		if i < alts.size() and alts[i]:
 			u.skills = Data.CLASSES[id].alt.duplicate()
+			u.start = u.skills.duplicate()
 		if classes.count(id) > 1:
 			u.title += " " + str(party.filter(func(x): return x.cls == id).size() + 1)
 		party.append(u)
@@ -51,7 +62,7 @@ func make_contracts() -> void:
 	if Data.is_boss_round(n):
 		mods = ["boss"]
 	elif n > 1:
-		var pool := ["powder", "winter", "fog"] + (["swamp", "bloodmoon", "elite", "horde"] if n >= 4 else [])
+		var pool := ["powder", "winter", "fog", "sprint", "sober"] + (["swamp", "bloodmoon", "elite", "horde", "rigged", "waves", "feud", "ring"] if n >= 4 else [])
 		for i in 2:
 			mods.append(pool.pop_at(rng.randi() % pool.size()))
 	for m in mods:
@@ -61,6 +72,7 @@ func make_contracts() -> void:
 		var team := Data.squad_in(c.foes)
 		if team and plans.has(Data.SQUADS[team].plan) and rng.randf() < 0.5:
 			c.tactic = Data.SQUADS[team].plan
+		c.title = n == TITLE_ROUND
 		contracts.append(c)
 
 
@@ -78,8 +90,9 @@ func make_contract(n: int, m: String) -> Dictionary:
 	var theme: String = {"winter": "snow", "swamp": "crypt", "bloodmoon": "ember"}.get(m, "")
 	if theme == "":
 		theme = Data.THEMES.keys()[rng.randi() % Data.THEMES.size()] if n > 1 else "sand"
-	return {"mod": m, "theme": theme, "elites": elites, "foes": Data.wave(n, rng, m),
-		"gold": roundi(Data.gold_for(n) * Data.MODS[m].gold) + elites * 12}
+	var shiny := roll_gems(1) if n > 1 and rng.randf() < 0.5 else []
+	return {"mod": m, "theme": theme, "elites": elites, "foes": Data.wave(n, rng, m), "next": Data.wave(n, rng, m) if m == "waves" else [], "gem": shiny[0] if shiny else "",
+		"gold": roundi(Data.gold_for(n) * Data.MODS[m].gold) + elites * (6 + 6 * (Data.affix_count(n) + int(m == "elite")))}
 
 
 ## 剛打贏的這場新達成哪些局外目標；要在 win 之前問
@@ -91,25 +104,47 @@ func goals(contract: Dictionary, feats: Array) -> Array:
 		"ram": boss and feats.has("trick"),
 		"blood": boss and not party.any(func(u): return u.cls == "cleric"),
 		"iron": boss and round_no + 1 >= 9,
+		"champion": contract.get("title", false),
+		"swift": contract.get("quick", false),
+		"hexed": boss and party.reduce(func(sum, u): return sum + curses(u), 0) >= 2,
+		"coin": gold >= 300,
+		"ring": contract.mod == "ring",
+		"set": party.any(func(u): return Data.SETS.keys().any(func(k): return set_count(u, k) >= 3)),
+		"sober": contract.mod == "sober",
+		"waves": contract.mod == "waves",
 	}
 	return Data.UNLOCKS.keys().filter(func(k): return met[k] and not Settings.unlocked.has(k))
 
 
 ## 打贏一場後結算；回傳是否該進營地
-func win(contract := {}, feats := []) -> bool:
+## found 是在場上撿到的寶石，purse 是寶石「淘金」多賺的錢
+func win(contract := {}, feats := [], found := [], purse := 0) -> bool:
 	round_no += 1
-	gold += prize(contract) + tips(contract, feats)
+	gold += prize(contract) + tips(contract, feats) + purse
+	gold = maxi(0, gold) # 被扒手偷光也不會欠錢
 	var m: String = contract.get("mod", "none")
 	loot = [roll_gear(2 if m == "boss" else 0)]
 	stash.append(loot[0])
-	if Data.MODS[m].has("prize") or m == "boss":
+	if Data.MODS[m].has("prize") or m == "boss" or contract.get("quick", false):
 		loot.append(roll_gear(1))
 		stash.append(loot[1])
+	new_gems = found + roll_gems(1 + contract.get("elites", 0) + int(boons.has("scavenger")))
+	gems.append_array(new_gems)
+	if m == "boss":
+		gem_picks = roll_gems(1, true) + roll_gems(2)
 	if round_no % CAMP_EVERY == 0:
 		for u in party:
 			u.level_up()
-			points[u] = 1
+			points[u] = points.get(u, 0) + POINTS
+		if boons.has("interest"):
+			gold += mini(80, gold / 5)
+		if boons.has("supplies"):
+			grant({"items": 2})
+		if contract.get("title", false):
+			crown = true
+			crowned = true
 		_stock()
+		gem_offers = roll_gems(3)
 		_roll_boons()
 		make_contracts()
 		return true
@@ -119,8 +154,92 @@ func win(contract := {}, feats := []) -> bool:
 		u.hp = mini(u.max_hp, u.hp + roundi(u.max_hp * (0.5 if boons.has("vigor") else 0.3)))
 		if boons.has("vigor"):
 			u.sp = mini(u.max_sp, u.sp + 1)
+	if round_no % CAMP_EVERY == 1:
+		_roll_event()
 	make_contracts()
 	return false
+
+
+# ---------- 奇遇 ----------
+
+func _roll_event() -> void:
+	var pool := Events.TABLE.keys().filter(func(k): return not met.has(k))
+	if pool.is_empty():
+		met = []
+		pool = Events.TABLE.keys()
+	event = pool[rng.randi() % pool.size()]
+	met.append(event)
+
+
+## 選第 i 個選項；回傳發生了什麼事，付不起就是空字串
+func choose(i: int) -> String:
+	if event == "" or i >= Events.TABLE[event].picks.size():
+		return ""
+	var o: Dictionary = Events.TABLE[event].picks[i]
+	if not pay(o.get("price", 0)):
+		return ""
+	event = ""
+	var good: bool = rng.randf() < o.get("odds", 1.0)
+	var out := grant(o.gain if good else o.lose)
+	if out == "":
+		return "你們繼續上路。" if good else "運氣不好，什麼都沒有。"
+	return ("" if o.get("odds", 1.0) == 1.0 else "成功了！" if good else "失敗了。") + out
+
+
+## 發獎或受罰。鍵：gold、heal 與 hurt（最大生命的幾成）、sp、gems、myth（傳奇或流派寶石）、gear（最低稀有度）、cursed、items、points、weapon、armor、boon
+func grant(o: Dictionary) -> String:
+	var out := []
+	for k in o:
+		var v = o[k]
+		match k:
+			"gold":
+				gold += v
+				out.append("得到 %d 金幣" % v)
+			"heal", "hurt":
+				for u in party:
+					u.hp = clampi(u.hp + roundi(u.max_hp * v) * (1 if k == "heal" else -1), 1, u.max_hp)
+				out.append("全隊生命全滿" if v >= 1.0 else "全隊%s %d%% 生命" % ["恢復" if k == "heal" else "失去", roundi(v * 100)])
+			"sp":
+				for u in party:
+					u.sp = clampi(u.sp + v, 0, u.max_sp)
+				out.append("全隊能量 %+d" % v)
+			"gems", "myth":
+				var got := roll_gems(v, k == "myth")
+				gems.append_array(got)
+				out.append("得到寶石：" + "、".join(got.map(func(id): return Gems.GEMS[id].name)))
+			"gear", "cursed":
+				var g := roll_gear(2, true) if k == "cursed" else roll_gear(v)
+				stash.append(g)
+				out.append("得到%s【%s】，放進背包" % [Data.gear_name(g), Data.RARES[g.rare].name])
+			"items":
+				var got := {}
+				for i in v:
+					var pool := Data.ITEMS.keys().filter(func(id): return items[id] < ITEM_MAX and Settings.open(Data.ITEMS[id]))
+					if pool.is_empty():
+						break
+					var id: String = pool[rng.randi() % pool.size()]
+					items[id] += 1
+					got[Data.ITEMS[id].name] = got.get(Data.ITEMS[id].name, 0) + 1
+				out.append("得到" + "、".join(got.keys().map(func(n): return n + (" ×%d" % got[n] if got[n] > 1 else ""))) if got else "背包裡的道具都滿了")
+			"points":
+				for u in party:
+					points[u] = points.get(u, 0) + v
+				out.append("每人得到 %d 點天賦" % v)
+			"weapon", "armor":
+				var crew := party.duplicate()
+				crew.sort_custom(func(a, b): return a.get(k + "_lv") < b.get(k + "_lv")) # 補最弱的
+				for u in crew.slice(0, v):
+					u.set(k + "_lv", u.get(k + "_lv") + 1)
+					rebuild(u)
+				out.append("、".join(crew.slice(0, v).map(func(u): return u.title)) + ("的武器 +1" if k == "weapon" else "的護甲 +1"))
+			"boon":
+				var pool := _boon_pool()
+				var id: String = pool[rng.randi() % pool.size()]
+				boons.append(id)
+				for u in party:
+					rebuild(u)
+				out.append("得到祝福「%s」：%s" % [Data.BOONS[id].name, Data.boon_desc(id).trim_suffix("。")])
+	return "；".join(out) + ("。" if out else "")
 
 
 ## 這場實際拿到的金幣
@@ -134,10 +253,14 @@ func tips(contract: Dictionary, feats: Array) -> int:
 
 
 func _roll_boons() -> void:
-	var pool := Data.BOONS.keys().filter(func(k): return Settings.open(Data.BOONS[k]) and (Data.BOONS[k].has("stat") or not boons.has(k)))
+	var pool := _boon_pool()
 	boon_offers = []
 	for i in 3:
 		boon_offers.append(pool.pop_at(rng.randi() % pool.size()))
+
+
+func _boon_pool() -> Array:
+	return Data.BOONS.keys().filter(func(k): return Settings.open(Data.BOONS[k]) and (Data.BOONS[k].has("stat") or not boons.has(k)))
 
 
 func take_boon(id: String) -> void:
@@ -145,20 +268,28 @@ func take_boon(id: String) -> void:
 		return
 	boon_offers = []
 	boons.append(id)
-	var b: Dictionary = Data.BOONS[id]
 	for u in party:
-		if b.has("perk"):
-			u.perks.append(b.perk)
-		elif b.has("stat"):
-			u.set(b.stat, u.get(b.stat) + b.v)
+		rebuild(u)
 		u.refill()
 
 
-## 抽一件裝備。floor 是最低稀有度；武器只出隊伍用得到的，已經有的傳奇不會再出
-func roll_gear(least := 0) -> Dictionary:
+func _bless(u: Unit, id: String) -> void:
+	var b: Dictionary = Data.BOONS[id]
+	if b.has("perk"):
+		u.perks.append(b.perk)
+	elif b.has("stat"):
+		u.set(b.stat, u.get(b.stat) + b.v)
+
+
+## 抽一件裝備。floor 是最低稀有度；武器只出隊伍用得到的，已經有的傳奇不會再出；hex 一定是稀有的詛咒裝
+func roll_gear(least := 0, hex := false) -> Dictionary:
 	var odds := [maxi(15, 60 - 5 * round_no), 30, 8 + 2 * round_no, 3 + round_no]
+	if boons.has("collector"):
+		odds[3] *= 2
 	for i in least:
 		odds[i] = 0
+	if hex:
+		odds[3] = 0
 	var rare := rng.rand_weighted(PackedFloat32Array(odds))
 	var team := party.map(func(u): return u.cls)
 	var g := {"slot": Data.SLOTS.keys()[rng.randi() % Data.SLOTS.size()], "rare": rare, "mods": {}, "perk": "", "legend": "", "cls": ""}
@@ -173,7 +304,8 @@ func roll_gear(least := 0) -> Dictionary:
 		if pool.is_empty():
 			g.rare = 2
 		else:
-			g.legend = pool[rng.randi() % pool.size()]
+			var kits := have.filter(func(k): return k != "" and Data.LEGENDS[k].has("set")).map(func(k): return Data.LEGENDS[k].set)
+			g.legend = pool[rng.rand_weighted(PackedFloat32Array(pool.map(func(k): return 5 if kits.has(Data.LEGENDS[k].get("set")) else 1)))] # 已經有一件的套裝比較容易湊齊
 			var l: Dictionary = Data.LEGENDS[g.legend]
 			g.slot = l.slot
 			g.cls = l.get("cls", "")
@@ -185,10 +317,14 @@ func roll_gear(least := 0) -> Dictionary:
 	if g.rare == 2:
 		var perks := fresh(g, "perk")
 		g.perk = perks[rng.randi() % perks.size()]
-	for i in Data.RARES[g.rare].stats:
+	var cursed: bool = hex or g.rare in [1, 2] and round_no >= 3 and rng.randf() < Data.CURSE_ODDS
+	if cursed:
+		g.curse = Data.CURSES[rng.randi() % Data.CURSES.size()]
+	for i in Data.RARES[g.rare].stats + int(cursed):
 		var stats := fresh(g)
 		var k: String = stats[rng.randi() % stats.size()]
-		g.mods[k] = _roll_value(k, rng.rand_weighted(PackedFloat32Array(Data.tier_odds(k, round_no))))
+		var tiers := Data.tier_odds(k, round_no)
+		g.mods[k] = _roll_value(k, tiers.find_custom(func(x): return x > 0) if cursed else rng.rand_weighted(PackedFloat32Array(tiers)))
 	return g
 
 
@@ -213,64 +349,189 @@ func _stock() -> void:
 		offers.append(roll_gear())
 
 
-# ---------- 升級 ----------
+# ---------- 天賦 ----------
 
-func can_choose_path(u: Unit) -> bool:
-	return u.lvl >= PATH_LEVEL and u.path == ""
+func can_take(u: Unit, id: String) -> bool:
+	return points.get(u, 0) > 0 and Talents.blocked(u, id) == ""
 
 
-func upgrades(u: Unit) -> Array:
+func take(u: Unit, id: String) -> void:
+	if can_take(u, id):
+		points[u] -= 1
+		u.talents.append(id)
+		rebuild(u)
+		u.refill()
+
+
+## 照推薦把手上的點數花完
+func take_all(u: Unit, lean := "") -> void:
+	while points.get(u, 0) > 0:
+		var id := Talents.suggest(u, lean)
+		if id == "":
+			return
+		take(u, id)
+
+
+func respec(u: Unit) -> void:
+	if u.talents and pay(RESPEC_PRICE):
+		points[u] = points.get(u, 0) + u.talents.size()
+		u.talents = []
+		rebuild(u)
+		u.refill()
+
+
+## 從職業基礎值重算英雄：等級、強化、祝福、裝備、天賦、寶石。數值只有這一個算法，重點天賦與讀舊存檔都靠它
+func rebuild(u: Unit) -> void:
 	var c: Dictionary = Data.CLASSES[u.cls]
-	var out := []
-	if can_choose_path(u): # 流派另外送一個技能，一定比單項加成划算
-		for k in c.paths:
-			var p: Dictionary = c.paths[k]
-			out.append({"id": k, "kind": "path", "icon": Data.SKILLS[p.skills[0]].icon, "name": "流派：" + p.name,
-				"desc": "%s\n立刻學會「%s」，之後可學「%s」。" % [Data.perk_text(p.perk), Data.SKILLS[p.skills[0]].name, Data.SKILLS[p.skills[1]].name]})
-	var known: Array = c.skills + (c.paths[u.path].skills if u.path else [])
+	for k in ["ac", "hit", "dmg", "init", "save", "speed"]:
+		u.set(k, c[k])
+	for k in ["leech", "crit", "start_temp", "shove_far", "cure", "reach"]:
+		u.set(k, 0)
+	u.area = 0.0
+	u.max_hp = c.hp + 5 * (u.lvl - 1)
+	u.max_sp = c.sp
+	u.hit += u.lvl - 1 + u.weapon_lv
+	u.dmg += u.weapon_lv
+	u.ac += u.armor_lv
+	u.save += (u.lvl - 1) / 2
+	u.perks = c.get("perks", []).duplicate()
+	u.mastery = {}
+	var order := u.skills
+	u.skills = u.start.duplicate()
+	for id in u.talents:
+		Talents.give(u, id)
+	var known := u.skills
+	u.skills = order.filter(func(k): return known.has(k)) # 保留玩家排好的順序
 	for k in known:
 		if not u.skills.has(k):
-			out.append({"id": k, "kind": "skill", "icon": Data.SKILLS[k].icon, "name": "學會「%s」" % Data.SKILLS[k].name, "desc": Data.SKILLS[k].desc})
-	out.append({"id": "dmg", "kind": "stat", "icon": "fist", "name": "力量", "desc": "傷害 +2、命中 +1"})
-	out.append({"id": "hp", "kind": "stat", "icon": "heart", "name": "體魄", "desc": "最大生命 +10"})
-	out.append({"id": "ac", "kind": "stat", "icon": "shield", "name": "敏捷", "desc": "防禦 +1、移動 +1 公尺"})
-	out.append({"id": "sp", "kind": "stat", "icon": "star", "name": "專注", "desc": "最大能量 +1、豁免 +1"})
-	for k in u.skills:
-		if Data.SKILLS.has(k) and not u.mastery.has(k):
-			var ways := Data.masteries(k)
-			for w in ways:
-				out.append({"id": "%s:%s" % [k, w], "kind": "mastery", "icon": Data.SKILLS[k].icon, "name": "精通「%s」" % Data.SKILLS[k].name, "desc": ways[w], "skill": k})
+			u.skills.append(k)
+	for id in boons:
+		_bless(u, id)
+	var now := [u.hp, u.sp] # 穿到一半的上限還不完整，別讓它夾掉現有生命
+	for g in u.gear.values():
+		_apply_gear(u, g, 1)
+	_set_bonus(u, 1)
+	_hexed(u, 1)
+	u.hp = now[0]
+	u.sp = now[1]
+	u.path = Talents.main_path(u)
+	_settle(u)
+	if _has_aura(u):
+		u.max_sp = maxi(0, u.max_sp - 2)
+	u.hp = mini(u.hp, u.max_hp)
+	u.sp = mini(u.sp, u.max_sp)
+
+
+## 裝不下的寶石退回袋子：忘掉的招式、少掉的插槽、條件不再符合
+func _settle(u: Unit) -> void:
+	var before := u.sockets
+	u.sockets = {}
+	for k in before:
+		for id in before[k]:
+			if not Gems.GEMS.has(id):
+				continue
+			if (k == "attack" or u.skills.has(k)) and Gems.blocked(id, u, k) == "":
+				u.sockets.get_or_add(k, []).append(id)
+			else:
+				gems.append(id)
+				u.souls.erase(k)
+
+
+# ---------- 寶石 ----------
+
+func _has_aura(u: Unit) -> bool:
+	return u.sockets.values().any(func(list): return list.has("aura"))
+
+
+## 抽寶石：只出隊上至少一招裝得下的。grand 只抽傳奇與流派專屬
+func roll_gems(count: int, grand := false) -> Array:
+	var bars := party.map(func(u): return [u, ["attack"] + u.skills])
+	var pool := {} # 代號 -> 權重
+	for id in Gems.GEMS:
+		var kind: String = Gems.GEMS[id].kind
+		var rare: bool = kind in ["myth", "path"]
+		if (rare or not grand) and bars.any(func(o): return o[1].any(func(k): return Gems.fits(id, o[0], k))):
+			pool[id] = 1.0 if grand or not rare else 0.35
+	var out := []
+	while out.size() < count and not pool.is_empty():
+		var at: float = rng.randf() * pool.values().reduce(func(sum, w): return sum + w, 0.0)
+		for id in pool:
+			at -= pool[id]
+			if at <= 0 or id == pool.keys()[-1]:
+				out.append(id)
+				pool.erase(id)
+				break
 	return out
 
 
-func upgrade(u: Unit, id: String) -> void:
-	if points.get(u, 0) < 1:
+func pick_gem(id: String) -> void:
+	if gem_picks.has(id):
+		gem_picks = []
+		gems.append(id)
+
+
+func buy_gem(id: String) -> void:
+	if gem_offers.has(id) and pay(Gems.price(id)):
+		gem_offers.erase(id)
+		gems.append(id)
+
+
+## 三顆換一次三選一
+func trade_gems(ids: Array) -> void:
+	var left := gems.duplicate()
+	for id in ids:
+		if not left.has(id):
+			return
+		left.erase(id)
+	if ids.size() == 3 and gem_picks.is_empty():
+		gems = left
+		gem_picks = roll_gems(3)
+
+
+func can_drill(u: Unit, skill: String) -> bool:
+	return skill != "attack" and u.skills.has(skill) and not u.holes.has(skill)
+
+
+func drill(u: Unit, skill: String) -> void:
+	if can_drill(u, skill) and pay(Gems.HOLE_PRICE):
+		u.holes[skill] = true
+
+
+func socket(u: Unit, skill: String, id: String) -> void:
+	if gems.has(id) and (skill == "attack" or u.skills.has(skill)) and Gems.blocked(id, u, skill) == "":
+		gems.erase(id)
+		u.sockets[skill] = u.sockets.get(skill, []) + [id]
+		if id == "aura":
+			rebuild(u)
+
+
+func unsocket(u: Unit, skill: String, id: String) -> void:
+	if not u.sockets.get(skill, []).has(id):
 		return
-	points[u] -= 1
-	var paths: Dictionary = Data.CLASSES[u.cls].paths
-	if paths.has(id):
-		u.path = id
-		u.perks.append(paths[id].perk)
-		u.skills.append(paths[id].skills[0])
-	else:
-		match id:
-			"dmg":
-				u.dmg += 2
-				u.hit += 1
-			"hp": u.max_hp += 10
-			"ac":
-				u.ac += 1
-				u.speed += 1
-			"sp":
-				u.max_sp += 1
-				u.save += 1
-			_:
-				if id.contains(":"):
-					var part := id.split(":")
-					u.mastery[part[0]] = part[1]
-				else:
-					u.skills.append(id)
-	u.refill()
+	u.sockets[skill] = u.sockets[skill].filter(func(k): return k != id)
+	if u.sockets[skill].is_empty():
+		u.sockets.erase(skill)
+	gems.append(id)
+	if id == "souldrink":
+		u.souls.erase(skill)
+	if id == "aura":
+		rebuild(u)
+
+
+## 把空插槽自動填滿。wide 連看使用習慣的寶石也用（自動測試）
+func fill_gems(u: Unit, wide := false) -> void:
+	var bar: Array = u.skills + ["attack"]
+	var order := gems.duplicate()
+	order.sort_custom(func(a, b): return int(Gems.GEMS[a].kind in ["myth", "path"]) > int(Gems.GEMS[b].kind in ["myth", "path"]))
+	for id in order:
+		if not wide and Gems.ODD.has(id):
+			continue
+		for k in bar:
+			if k == "attack" and Gems.GEMS[id].get("cd", 0) > 0: # 普通攻擊有冷卻就沒得打了
+				continue
+			if Gems.blocked(id, u, k) == "":
+				socket(u, k, id)
+				break
 
 
 # ---------- 商店 ----------
@@ -317,6 +578,8 @@ static func work_price(g: Dictionary, up: bool) -> int:
 
 ## 不能改的原因，可以改就是空字串；不看錢夠不夠
 func work_block(g: Dictionary, k: String, up: bool) -> String:
+	if g.get("curse"):
+		return "詛咒裝不能改"
 	if g.get("fix", k) != k:
 		return "已選定別條"
 	if k == "perk":
@@ -397,28 +660,62 @@ func wear(u: Unit, g: Dictionary, at := "") -> void:
 		return
 	take_off(u, at)
 	stash.remove_at(_find(stash, g))
+	_set_bonus(u, -1)
+	_hexed(u, -1)
 	u.gear[at] = g
 	_apply_gear(u, g, 1)
+	_set_bonus(u, 1)
+	_hexed(u, 1)
 
 
 func take_off(u: Unit, at: String) -> void:
 	if not u.gear.has(at):
 		return
 	var g: Dictionary = u.gear[at]
+	var now := [u.hp, u.sp] # 套裝效果先拿掉再加回來，別讓中途的上限夾掉現有生命
+	_set_bonus(u, -1)
+	_hexed(u, -1)
 	u.gear.erase(at)
 	stash.append(g)
 	_apply_gear(u, g, -1)
+	_set_bonus(u, 1)
+	_hexed(u, 1)
+	u.hp = mini(now[0], u.max_hp)
+	u.sp = mini(now[1], u.max_sp)
+
+
+## 身上有幾件這個套裝
+static func set_count(u: Unit, id: String) -> int:
+	return u.gear.values().filter(func(g): return g.legend and Data.LEGENDS[g.legend].get("set") == id).size()
+
+
+static func _set_bonus(u: Unit, way: int) -> void:
+	for id in Data.SETS:
+		var n := set_count(u, id)
+		if n >= 2:
+			_apply_gear(u, {"mods": Data.SETS[id].two, "perk": Data.SETS[id].three if n > 2 else ""}, way)
+
+
+static func curses(u: Unit) -> int:
+	return u.gear.values().filter(func(g): return g.get("curse", "") != "").size()
+
+
+## 祝福「以咒養力」
+func _hexed(u: Unit, way: int) -> void:
+	if boons.has("hexed"):
+		u.dmg += 2 * curses(u) * way
+		u.ac += curses(u) * way
 
 
 ## 只加生命與能量上限、不補滿，不然反覆穿脫就能免費恢復
 static func _apply_gear(u: Unit, g: Dictionary, way: int) -> void:
 	for k in g.mods:
 		u.set(k, u.get(k) + g.mods[k] * way)
-	if g.perk:
+	for k in [g.perk, g.get("curse", "")].filter(func(x): return x != ""):
 		if way > 0:
-			u.perks.append(g.perk)
+			u.perks.append(k)
 		else:
-			u.perks.erase(g.perk) # 只拿掉一份，流派或祝福給的同名效果還在
+			u.perks.erase(k) # 只拿掉一份，流派或祝福給的同名效果還在
 	u.hp = mini(u.hp, u.max_hp)
 	u.sp = mini(u.sp, u.max_sp)
 
@@ -504,26 +801,37 @@ static func restore() -> Run:
 	r.stash = r.stash.map(func(k): return _old_trinket(k) if Data.OLD_TRINKETS.has(k) else k).filter(Data.gear_ok)
 	r.offers = r.offers.filter(Data.gear_ok)
 	r.boons = r.boons.filter(func(k): return Data.BOONS.has(k))
+	r.met = r.met.filter(func(k): return Events.TABLE.has(k))
+	r.event = r.event if Events.TABLE.has(r.event) else ""
 	r.boon_offers = r.boon_offers.filter(func(k): return Data.BOONS.has(k))
+	for k in ["gems", "gem_offers", "gem_picks", "new_gems"]:
+		r.set(k, r.get(k).filter(func(id): return Gems.GEMS.has(id)))
 	for h in data.heroes:
 		var u := Unit.make(h.cls, Data.CLASSES[h.cls], 0)
 		for k in HERO_FIELDS:
 			if h.has(k):
 				u.set(k, h[k])
-		for k in u.mastery.keys(): # 改版後不存在的路線就當沒選
-			if not Data.SKILLS.has(k) or not Data.masteries(k).has(u.mastery[k]):
-				u.mastery.erase(k)
 		for k in h.get("trinkets", []): # 舊存檔的飾品換成同效果的裝備，欄位滿了就放背包
 			var g := _old_trinket(k)
-			_apply_gear(u, g, -1)
 			r.stash.append(g)
 			if r.free_slot(u, g):
 				r.wear(u, g)
+		var left: int = h.points
+		if not h.has("talents"): # 天賦盤之前的存檔：保留等級與裝備，升級改發成天賦點
+			var alt: Array = Data.CLASSES[u.cls].alt
+			u.start = alt.duplicate() if u.skills.slice(0, 2) == alt else Data.CLASSES[u.cls].skills.duplicate()
+			u.skills = u.start.duplicate()
+			left = POINTS * (u.lvl - 1)
+		else: # 改版後不存在的天賦退點
+			var had: Array = u.talents
+			u.talents = had.filter(func(id): return Talents.disc(u.cls).has(id))
+			left += had.size() - u.talents.size()
+		r.rebuild(u)
 		u.refill()
 		u.hp = clampi(h.get("hp", u.max_hp), 1, u.max_hp)
 		u.sp = clampi(h.get("sp", u.max_sp), 0, u.max_sp)
 		r.party.append(u)
-		r.points[u] = h.points
+		r.points[u] = left
 	if r.contracts.is_empty():
 		r.make_contracts()
 	return r

@@ -19,6 +19,7 @@ var weapon: Node3D
 var _upright := false # 法杖、弓、書不管手臂怎麼動都保持直立
 var _guard := false # 左手持盾
 var _crawl := false # 腳往側面伸的，用轉的不用擺的
+var _soft := false # 軟泥：走路靠縮放身體
 var _robe := false # 長袍步伐小，腿才不會穿出來
 var _lean := 0.0 # 駝背的角度
 var _phase := randf() * TAU
@@ -154,7 +155,7 @@ void fragment() { // 留一點明暗和亮邊，看得出是什麼，不是一�
 func build(u: Unit) -> void:
 	_team = u.team
 	add_child(hip)
-	var model: Node3D = load("res://models/%s.glb" % u.cls).instantiate()
+	var model: Node3D = load("res://models/%s.glb" % (u.model if u.model else u.cls)).instantiate()
 	hip.add_child(model)
 	var solid := _mat(false, u.team)
 	var cloth := _mat(true, u.team)
@@ -164,6 +165,10 @@ func build(u: Unit) -> void:
 	var part := func(id: String) -> Node3D: return model.find_child(id, true, false)
 	torso = part.call("torso")
 	head = part.call("head")
+	if torso == null: # 擺設（圖騰）沒有身體部位，整個當軀幹
+		torso = model
+		head = Node3D.new()
+		model.add_child(head)
 	arm_l = part.call("arm_l")
 	arm_r = part.call("arm_r")
 	fore_l = part.call("fore_l")
@@ -184,6 +189,7 @@ func build(u: Unit) -> void:
 		cape.set_instance_shader_parameter("wind", 1.0)
 	if part.call("head"): # 俯視鏡頭下頭大一點比較好認
 		part.call("head").scale = Vector3.ONE * (1.14 if arm_r else 1.0)
+	_soft = u.look == "slime"
 	_robe = u.look in ["wizard", "cleric", "warlock", "robe", "lich"]
 	_upright = u.weapon in ["staff", "bow", "tome"]
 	_guard = part.call("shield") != null
@@ -243,6 +249,9 @@ func _pose(k: float) -> void:
 	hip.position.y = lerpf(hip.position.y, bob + _hover + (sin(_phase * 0.7) * 0.06 if _hover > 0 else 0.0), k)
 	for w in wings:
 		w.rotation.y = signf(w.position.x) * (0.1 + sin(_phase * (1.0 if walking else 1.3)) * 0.28)
+	if _soft: # 軟泥走路一縮一脹
+		var fat := s * (0.16 if walking else 0.05)
+		torso.scale = Vector3(1.0 + fat, 1.0 - fat, 1.0 + fat)
 	if tail:
 		tail.rotation.y = sin(_phase * 0.8) * 0.22
 	if cape:

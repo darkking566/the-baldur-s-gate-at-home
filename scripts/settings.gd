@@ -13,6 +13,9 @@ static var quality := 1 # 0 省效能 / 1 高
 static var seen_help := false
 static var best := {} # 難度 -> 最多場數
 static var unlocked := [] # 已達成的 Data.UNLOCKS
+static var crowns := {} # 難度 -> 拿過幾次冠軍
+static var kills := {} # 圖鑑：敵人代號 -> 遇過幾名
+static var found := [] # 圖鑑：拿過的傳奇裝與寶石代號
 static var file := PATH
 
 
@@ -33,12 +36,15 @@ static func fetch() -> void:
 	seen_help = c.get_value("s", "seen_help", seen_help)
 	best = c.get_value("s", "best", best)
 	unlocked = c.get_value("s", "unlocked", unlocked)
+	crowns = c.get_value("s", "crowns", crowns)
+	kills = c.get_value("s", "kills", kills)
+	found = c.get_value("s", "found", found)
 
 
 static func keep() -> void:
 	var c := ConfigFile.new()
-	for k in ["music", "sfx", "shake", "pace", "fullscreen", "quality", "seen_help", "best", "unlocked"]:
-		c.set_value("s", k, {"music": music, "sfx": sfx, "shake": shake, "pace": pace, "fullscreen": fullscreen, "quality": quality, "seen_help": seen_help, "best": best, "unlocked": unlocked}[k])
+	for k in ["music", "sfx", "shake", "pace", "fullscreen", "quality", "seen_help", "best", "unlocked", "crowns", "kills", "found"]:
+		c.set_value("s", k, {"music": music, "sfx": sfx, "shake": shake, "pace": pace, "fullscreen": fullscreen, "quality": quality, "seen_help": seen_help, "best": best, "unlocked": unlocked, "crowns": crowns, "kills": kills, "found": found}[k])
 	c.save(file)
 
 

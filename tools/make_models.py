@@ -180,13 +180,16 @@ def cloth_sheet(top, bottom, w0, w1, z0, z1, folds, amp, mat, part, ragged=0.0, 
             P[i, j] = (s * (w0 + (w1 - w0) * t), top + (bottom - top) * t + (ragged * r[j] * t ** 6), z0 + (z1 - z0) * t ** 1.3 - curve * s * s * (1 - t * .3) + amp * t * math.sin(s * folds + t * 1.5))
     part.sheet(P, mat)
 
+PLATE = {'bloodknight': ('3b2c33', .8, .35, 0), 'champion': ('e0ac3c', .85, .28, 0)}  # 特別的盔甲顏色
 def human(u):
-    k, cls, c = u['look'], u['id'], u['color']
+    k, cls, c = u['look'], u['id'], u['color']; STEEL = PLATE.get(cls, globals()['STEEL'])
     kin = {'goblin': 'goblin', 'orc': 'orc'}.get(k, k); brute = k in ('brute', 'bull'); bone = k in ('skeleton', 'lich'); green = k in ('goblin', 'orc'); team0 = u['hero']
     w = 1.32 if brute else 1.18 if k == 'orc' else 1.12 if k in ('barbarian', 'demon') else .92 if k in ('goblin', 'rogue', 'hood') else 1.0
     skin = {'goblin': '86a844', 'orc': '64894f', 'brute': mix(c, 'e0b890', .35), 'bull': '7b4a34', 'demon': c, 'hood': '2a2230', 'robe': '9fae8c', 'monk': 'c98f63', 'barbarian': 'd9a27c', 'warlock': 'b9a0b8', 'rogue': 'd2a07c'}.get(k, 'e0b08c')
-    if cls == 'troll': skin = c
-    c = mix(c, '6b5a4c', .22); SK, CL, DP, LG = C(skin, .6), C(c), C(dk(c, .45)), C(lt(c, .22))
+    if cls in ('troll', 'golem', 'gargoyle'): skin = c
+    if cls == 'reaper': skin = 'd8d2bc'
+    if cls not in ('champion', 'golem', 'gargoyle'): c = mix(c, '6b5a4c', .22)
+    SK, CL, DP, LG = C(skin, .6), C(c), C(dk(c, .45)), C(lt(c, .22))
     if k == 'cleric': CL, DP, LG = C('efe7d6'), C('c9b88f'), C('f8f3e8')
     if bone: SK = BONE
     robe = k in ('wizard', 'cleric', 'warlock', 'robe', 'lich'); bare = k in ('barbarian', 'brute', 'bull', 'demon'); bare_arm = bare or bone or green or k == 'monk'
@@ -228,7 +231,8 @@ def human(u):
         t.add(cap((0, 1.30, .01), (0, 1.43, -.005), .062 * w, .055 * w), SK, .03)
         if bare or k == 'monk':
             t.add(mir(ell((.078 * w, 1.215, -.085 * w), (.085 * w, .062, .045))), top, .025)
-            if not brute or cls == 'troll' or k == 'bull': t.many([mir(ell((.036 * w, y, -.10 * w - .012), (.034 * w, .028, .024))) for y in (.97, 1.03, 1.09)], top, .018)
+            if cls == 'golem': pass
+            elif not brute or cls == 'troll' or k == 'bull': t.many([mir(ell((.036 * w, y, -.10 * w - .012), (.034 * w, .028, .024))) for y in (.97, 1.03, 1.09)], top, .018)
             else: t.add(ell((0, 1.02, -.09), (.215, .19, .19)), SK, .05).sub(ell((0, .985, -.285), (.014, .018, .02)), C(dk(skin, .5)))
             if k == 'monk': t.add(both(shell(ell((0, 1.18, 0), (.20, .175, .135)), .008), box((-.10, 1.2, 0), (.14, .3, .3), .01, (0, 0, .35))), CL, .004).add(both(tor((0, 1.13, 0), .165, .02, (0, 0, .85), .72, 2), box((0, 1.15, 0), (.4, .4, .4))), C('8c2f22'), .004)
     # 腰帶與下身
@@ -301,6 +305,15 @@ def human(u):
     if k in ('rogue', 'hood', 'ranger'): hm = DLEATH
     f.add(ell(H + V(0, .01, 0), (.026 * hs, .038 * hs, .036 * hs)), hm, .015).many([cap(H + V(.004, -.018 - .001 * i, -.03 + i * .0195) * V(1, 1, 1), H + V(-.024 * hs, -.03, -.03 + i * .0195), .0125 * hs) for i in range(4)], hm, .006).add(cap(H + V(-.012, .012, -.034), H + V(-.032 * hs, -.012, -.042), .013 * hs), hm, .008)
     if k in ('demon',) or cls in ('troll',): f.many([cone(H + V(-.02, -.035, -.03 + i * .02), H + V(-.03, -.085, -.035 + i * .022), .011, .001, 0) for i in range(4)], BLACK, .003)
+    if cls == 'golem':  # 一塊塊岩石拼成，縫裡透光
+        r_ = np.random.default_rng(6); RK, RD = (c, 0, .95, 0), (dk(c, .3), 0, .95, 0); heart = G('ffb347', .9)
+        for i in range(30): an = r_.uniform(0, 6.28); yy = r_.uniform(.86, 1.36); t.add(box((math.sin(an) * .20, yy, math.cos(an) * .15), r_.uniform(.05, .11, 3), .02, tuple(r_.uniform(-.6, .6, 3))), (RK, RD)[i % 2], .01)
+        t.add(ell((0, 1.17, -.21), (.055, .07, .04)), heart, .004).many([cap((0, 1.17, -.225), (.12 * math.cos(q_), 1.17 + .12 * math.sin(q_), -.215), .009) for q_ in (.6, 2.2, 3.6, 5.2)], heart, .004)
+        a.add(box((sx + .03, SHY + .03, 0), (.12, .10, .12), .03, (.2, .3, -.2)), RK, .01).add(box((sx + .03, 1.18, 0), (.075, .07, .075), .02, (.3, .5, 0)), RD, .01)
+        f.add(box((sx + .03, ELY - .08, 0), (.08, .10, .085), .02, (0, .4, .1)), RK, .01).add(box(H, (.075, .075, .085), .02, (.2, .2, 0)), RD, .01)
+        leg.add(box((lx, .66, 0), (.09, .11, .095), .02, (.1, .3, 0)), RK, .01); shin.add(box((lx * 1.05, .28, 0), (.08, .12, .085), .02, (0, .3, .1)), RD, .01).add(box((lx * 1.08, .07, -.03), (.095, .07, .13), .02), RK, .01)
+    if cls == 'cutpurse':  # 背上一大袋錢，袋口露出金幣
+        t.add(ell((.03, 1.10, .20), (.17, .19, .15)), C('8a6a3c'), .01).add(cone((.03, 1.26, .20), (.03, 1.36, .21), .05, .09, .01), C('8a6a3c'), .02).add(tor((.03, 1.27, .20), .055, .014), LEATH).many([ell((.03 + .05 * math.cos(q_), 1.365, .21 + .05 * math.sin(q_)), (.03, .012, .03), (q_, 0, .4)) for q_ in range(6)], GOLD, .002)
     if k == 'barbarian': a.many([tor((sx + .016 + i * .004, 1.205 - i * .036, -.004), .058 * ar - i * .002, .007, (0, 0, .25), 1, 1.5) for i in range(3)], C('2b5878', .7), .001)  # 臂上的藍色戰紋
     parts['arm_r'], parts['fore_r'] = a, f
     heads(parts, u, k, cls, c, skin, SK, CL, DP, LG, w)
@@ -327,6 +340,7 @@ def horn(p, pts, r, mat=BONE):
     for q in spline(pts, r): p.add(mir(q), mat, .008)
 
 def heads(parts, u, k, cls, c, skin, SK, CL, DP, LG, w):
+    STEEL = PLATE.get(cls, globals()['STEEL'])
     h = Part('torso', (0, 1.42, 0), .0085); y = HEAD; e = y + .012; big = 1.08 if k in ('brute', 'bull', 'goblin') else 1.0
     hair = C({'barbarian': '8a3f1b', 'fighter': '4a2f20', 'wizard': 'e8e4da', 'cleric': 'c99a4e', 'rogue': '2b211f', 'ranger': '7a4a26', 'monk': '211a1a'}.get(k, '2a2020'), 1)
     glow = {'demon': 'ffcf3a', 'skeleton': '6fdcff', 'lich': 'b46bff', 'hood': 'ff4a5a', 'robe': 'a8ff6a', 'warlock': 'e07bff'}.get(k)
@@ -361,7 +375,11 @@ def heads(parts, u, k, cls, c, skin, SK, CL, DP, LG, w):
     if k == 'fighter':
         hm = cut(ell((0, y + .035, .012), (.137, .155, .152)), box((0, y - .10, -.12), (.028, .13, .13), .01)); hm = cut(hm, box((0, y + .012, -.12), (.082, .024, .13), .008)); hm = both(cut(hm, ell((0, y - .02, 0), (.122, .16, .136))), box((0, y + .06, 0), (.4, .19, .4), .02))
         h.add(hm, STEEL).add(both(shell(ell((0, y + .035, .012), (.139, .157, .154)), .006), box((0, y + .16, 0), (.011, .12, .4), .002)), GOLD).add(both(shell(ell((0, y + .035, .012), (.138, .156, .153)), .007), box((0, y + .058, 0), (.4, .011, .4), .002)), GOLD)
-        for i in range(12): a = -.75 + i * .2; h.add(ell((0, y + .055 + .195 * math.cos(a), .012 + .19 * math.sin(a)), (.022, .062, .034), (a, 0, 0)), C('c73a2a', 1), .012)
+        if cls == 'bloodknight':  # 全罩盔、縫裡的紅光、一對彎角
+            h.add(both(ell((0, y - .01, -.01), (.128, .16, .15)), box((0, y - .06, -.1), (.2, .12, .12), .01)), STEEL, .004).add(mir(box((.045, e, -.148), (.03, .008, .02), .003, (0, -.25, .12))), G('ff2a2a', 1), .001).many([box((0, y - .055 - i * .025, -.158), (.05 - i * .01, .005, .012), .002) for i in range(3)], BLACK, .001)
+            horn(h, [(.11, y + .10, .02), (.19, y + .14, .03), (.23, y + .24, .01), (.19, y + .33, -.03)], [.03, .024, .015, .003], ('2a1d1f', .1, .4, 0))
+        else:
+          for i in range(12): a = -.75 + i * .2; h.add(ell((0, y + .055 + .195 * math.cos(a), .012 + .19 * math.sin(a)), (.022, .062, .034), (a, 0, 0)), C('c73a2a', 1), .012)
     if k == 'barbarian':
         h.add(cut(ell((0, y + .045, .03), (.125, .122, .135)), box((0, y - .03, -.13), (.2, .10, .10), .03)), hair, .01).many([mir(cap((.09 - i * .035, y + .03, .11), (.11 - i * .04, y - .18 - .02 * (i % 2), .13), .036, .014)) for i in range(3)], hair, .02)
         h.add(ell((0, y - .10, -.085), (.075, .06, .052)), hair, .02).many([mir(cap((.05 - i * .025, y - .10, -.10), (.035 - i * .018, y - .21 - i * .015, -.11), .026, .008)) for i in range(3)], hair, .012).add(mir(cap((.006, y - .043, -.142), (.065, y - .07, -.115), .014, .007)), hair, .008).add(cap((0, y - .064, -.13), (0, y - .066, -.13), .012), lips)
@@ -389,10 +407,17 @@ def heads(parts, u, k, cls, c, skin, SK, CL, DP, LG, w):
         elif cls == 'archer': h.add(cut(ell((0, y + .045, .02), (.128, .13, .145)), box((0, y - .05, -.02), (.3, .11, .3), .02)), C('5c6b2a'), .006).add(cap((0, y + .15, .06), (0, y + .13, .20), .05, .01), C('5c6b2a'), .03)
         elif cls == 'bomber': h.add(mir(tor((.045, e, -.115), .028, .009, (math.pi / 2, 0, 0))), GOLD).add(mir(ell((.045, e, -.112), (.026, .026, .006))), G('ffb347', .5)).add(both(shell(ell((0, y + .02, .012), (.125, .132, .135)), .008), box((0, e, .03), (.4, .013, .13), .002)), DLEATH, .002)
         else: h.add(cut(ell((0, y + .05, .015), (.13, .125, .14)), box((0, y - .045, -.02), (.3, .11, .3), .01)), LEATH, .004).add(cone((0, y + .165, .015), (0, y + .23, .015), .022, .002), DSTEEL, .006)
-    if k == 'orc':
+    if cls == 'cutpurse': h.add(both(shell(ell((0, y + .012, .005), (.125, .13, .135)), .009), box((0, e, -.05), (.4, .03, .3), .004)), C('7a1f24'), .003)
+    if cls == 'golem': h.add(box((0, y + .02, 0), (.13, .13, .13), .03, (0, .1, 0)), (c, 0, .95, 0), .01).add(box((0, y + .075, -.09), (.12, .035, .06), .015), (dk(c, .3), 0, .95, 0), .01).add(box((0, y - .085, -.05), (.10, .05, .10), .02), (dk(c, .25), 0, .95, 0), .006).add(box((.07, y + .15, .02), (.05, .04, .06), .015, (.2, .4, .3)), (dk(c, .15), 0, .95, 0), .01).add(mir(ell((.052, e - .012, -.135), (.026, .016, .014))), G('ffb347', 1), .002)
+    if cls in ('archmage', 'phantom'): h.add(mir(ell((.043, e, -.115), (.025, .015, .014))), G('8fd0ff', 1), .001)
+    if cls == 'reaper': h.add(ell((0, y + .01, -.02), (.09, .11, .10)), BONE).sub(mir(ell((.038, e, -.118), (.027, .03, .035))), BLACK, .008).sub(ell((0, y - .035, -.12), (.012, .02, .025)), BLACK, .004).add(mir(ell((.038, e, -.095), (.012, .012, .012))), G('8fd0ff', 1)).many([box(((i - 2) * .016, y - .075, -.108), (.0065, .017, .008), .004) for i in range(5)], WHITE, .002)
+    if k == 'orc' and u['boss']:  # 督軍：角盔與紅纓
+        h.add(cut(cut(ell((0, y + .04, .012), (.142, .15, .152)), box((0, y - .06, -.13), (.09, .13, .12), .01)), box((0, y - .15, 0), (.4, .11, .4), 0)), DSTEEL, .002).add(both(shell(ell((0, y + .04, .012), (.143, .151, .153)), .007), box((0, y + .07, 0), (.4, .014, .4), .002)), GOLD, .002).many([ell((0, y + .17 + .05 * math.cos(q_), .02 + .15 * math.sin(q_)), (.02, .075, .036), (q_, 0, 0)) for q_ in np.arange(-.6, 1.6, .22)], C('b3241c', 1), .01)
+        horn(h, [(.125, y + .08, .01), (.20, y + .11, 0), (.25, y + .20, -.02), (.23, y + .30, -.05)], [.034, .028, .018, .003])
+    elif k == 'orc':
         if cls == 'warden': h.add(cut(cut(ell((0, y + .035, .012), (.142, .15, .152)), box((0, y - .06, -.13), (.066, .13, .12), .01)), box((0, y - .15, 0), (.4, .09, .4), 0)), STEEL, .002).add(cone((0, y + .17, .01), (0, y + .30, .02), .024, .003), GOLD, .01).add(both(shell(ell((0, y + .035, .012), (.143, .151, .153)), .007), box((0, y + .06, 0), (.4, .012, .4), .002)), GOLD, .002)
         else: h.many([ell((0, y + .15 + .035 * math.cos(a), .01 + .13 * math.sin(a)), (.017, .055, .034), (a, 0, 0)) for a in np.arange(-.9, 1.7, .25)], C('1d1518', 1), .012).many([mir(tor((.17 + .02 * i, y + .035 + .02 * i, .025), .013, .0035, (0, .4, 0))) for i in range(2)], GOLD)
-    if k == 'brute':
+    if k == 'brute' and cls != 'golem':
         h.add(mir(cone((.05, y - .08, -.105), (.066, y - .005, -.14), .019, .003)), BONE, .004).add(mir(ell((.122, y, .01), (.02, .032, .02))), SK, .01)
         if u['boss']: h.add(cone((0, y + .085, .01), (0, y + .15, .01), .122, .138, .006), GOLD).sub(cone((0, y + .10, .01), (0, y + .2, .01), .108, .126, .002), BLACK, .003).many([cone((.128 * math.sin(a), y + .14, .01 + .128 * math.cos(a)), (.14 * math.sin(a), y + .215, .01 + .14 * math.cos(a)), .022, .003) for a in np.arange(0, 6.2, 2 * math.pi / 8)], GOLD, .006).add(ell((0, y + .118, -.122), (.02, .02, .012)), G('ff4a3a', .6))
         else: h.many([cap((.02 * i, y + .13, .02 + .03 * abs(i)), (.05 * i, y + .24 - .02 * abs(i), .08), .022, .005) for i in range(-2, 3)], C(dk(c, .6), 1), .015)
@@ -442,6 +467,10 @@ def weapon(parts, u, k, cls, c, H, sx):
             p.add(cap(o + V(0, 0, .14), o + V(0, 0, -.42), .0165, .02), WOOD).many([tor(o + V(0, 0, z), .019, .005, (math.pi / 2, 0, 0)) for z in (-.04, 0, .04, .12)], DLEATH, .003); q = o + V(0, 0, -.50); R = .075 if k != 'brute' else .115
             if k == 'brute': p.add(cap(o + V(0, 0, -.2), q + V(0, 0, -.12), .04, .10), WOOD, .03).many([cone(q + V(math.cos(a) * .08, math.sin(a) * .08, z), q + V(math.cos(a) * .165, math.sin(a) * .165, z - .02), .02, .002) for i, z in enumerate((.06, -.04, -.12)) for a in np.arange(i * .5, 6.2 + i * .5, 1.257)], DSTEEL, .004).add(tor(q + V(0, 0, .10), .075, .014, (math.pi / 2, 0, 0)), DSTEEL)
             else: p.add(ell(q, (R * .7,) * 3), GOLD if u['hero'] else DSTEEL).many([box(q + V(math.cos(a), math.sin(a), 0) * R * .75, (.032, .008, .06), .006, (0, 0, a)) for a in np.arange(0, 6.2, math.pi / 4)], STEEL if u['hero'] else DSTEEL, .006).add(cone(q + V(0, 0, -.05), q + V(0, 0, -.13), .022, .002), GOLD if u['hero'] else STEEL, .008)
+        elif wn == 'scythe':
+            p.many(spline([o + V(0, -.80, .02), o + V(0, -.2, 0), o + V(0, .4, -.02), o + V(0, .92, .03)], [.015, .018, .018, .02]), ('2a2126', 0, .8, 0), .01).many([tor(o + V(0, y_, 0), .022, .006) for y_ in (-.1, 0, .1, .7)], BONE, .003)
+            bl = both(cut(ell(o + V(0, .50, -.30), (.016, .50, .56)), ell(o + V(0, .36, -.24), (.2, .50, .56))), box(o + V(0, .90, -.45), (.1, .45, .50), 0))
+            p.add(bl, ('aab6c8', .8, .25, .12), .004)
         elif wn == 'staff':
             top = o + V(0, .78, -.02); p.many(spline([o + V(0, -.74, .01), o + V(.008, -.2, 0), o + V(-.006, .3, -.01), top - V(0, .12, 0)], [.013, .017, .018, .02]), WOOD, .01)
             if k == 'skeleton' or k == 'lich' or cls in ('necromancer', 'shaman'): p.add(ell(top + V(0, .0, 0), (.055, .062, .066)), BONE).add(ell(top + V(0, -.05, -.03), (.034, .03, .034)), BONE, .02).sub(mir_at(ell(top + V(.022, .005, -.055), (.016, .017, .02)), top[0]), BLACK, .005).add(mir_at(ell(top + V(.022, .005, -.047), (.008,) * 3), top[0]), G(el, 1)).many([mir_at(q, top[0]) for q in spline([top + V(.04, .03, 0), top + V(.095, .06, 0), top + V(.10, .13, 0)], [.018, .013, .002])], BONE, .008)
@@ -468,11 +497,12 @@ def mir_at(sh, x0):
 
 # ---------- 野獸 ----------
 def quad(u):
-    c = u['color']; F, D, L = C(c, 1), C(dk(c, .45), 1), C(lt(c, .35), 1); eye = G('8fd0ff' if u['id'] == 'packwolf' else 'ffcc33', 1); P = {}
+    c = u['color']; F, D, L = C(c, 1), C(dk(c, .45), 1), C(lt(c, .35), 1); hot = u['id'] == 'hound'; eye = G('8fd0ff' if u['id'] == 'packwolf' else 'ffcc33', 1); P = {}
     t = Part('', (0, .60, 0)); t.add(ell((0, .62, -.22), (.185, .22, .25)), F).add(ell((0, .60, .10), (.135, .155, .25)), F, .08).add(ell((0, .62, .33), (.14, .165, .17)), F, .07).add(cap((0, .68, -.30), (0, .77, -.47), .165, .135), F, .06).add(ell((0, .50, -.30), (.11, .13, .14)), L, .04)
     r = np.random.default_rng(3)
     for i in range(34): a = r.uniform(-1.5, 1.5); z = r.uniform(-.5, .05); b = V(math.sin(a) * .13, .68 + math.cos(a) * .12 - z * .12, z); t.add(cap(b, b + V(math.sin(a) * .035, .02 * math.cos(a), .09), .04, .008), C(dk(c, .2), 1) if abs(a) < .9 else F, .035)
     for i in range(9): z = -.05 + i * .06; t.add(cap((0, .76 - abs(i - 4) * .004, z), (0, .80, z + .09), .035, .005), D, .025)
+    if hot: t.many([cone((0, .80, -.42 + i * .085), (0, .97 - .008 * i, -.34 + i * .10), .042, .003) for i in range(9)], G('ff6a1f', .9), .012).many([mir(cap((.15, .66 - .02 * i, -.32 + .15 * i), (.165, .54, -.28 + .15 * i), .010)) for i in range(4)], G('ff7a2a', .8), .004)
     P['torso'] = t; hp = V(0, .79, -.53); h = Part('torso', hp, .0095)
     h.add(ell(hp + V(0, .02, -.03), (.105, .10, .125)), F).add(cap(hp + V(0, -.01, -.10), hp + V(0, -.035, -.25), .06, .042), F, .04).add(cap(hp + V(0, -.05, -.08), hp + V(0, -.075, -.22), .042, .026), L, .02).sub(cap(hp + V(-.04, -.058, -.24), hp + V(.04, -.058, -.24), .006), BLACK, .008).sub(mir(cap(hp + V(.045, -.058, -.23), hp + V(.05, -.05, -.10), .006)), BLACK, .008)
     h.add(ell(hp + V(0, -.012, -.285), (.024, .019, .02)), BLACK, .005).add(mir(cone(hp + V(.022, -.055, -.255), hp + V(.024, -.09, -.262), .008, .001)), BONE).many([mir(cone(hp + V(.036, -.056, -.22 + i * .03), hp + V(.037, -.075, -.22 + i * .03), .006, .001)) for i in range(4)], BONE)
@@ -523,6 +553,15 @@ def ghost(u):
     P['torso'] = t; h = Part('torso', (0, 1.27, 0), .01); o = ell((0, y + .02, .02), (.145, .175, .155)); h.add(cut(cut(o, ell((0, y - .01, -.02), (.118, .15, .14))), ell((0, y - .02, -.15), (.09, .125, .09))), W).add(cap((0, y + .12, .09), (0, y + .08, .23), .07, .01), W, .05).add(ell((0, y - .01, .01), (.085, .11, .08)), BLACK).add(mir(ell((.036, y + .015, -.068), (.022, .016, .014), (0, 0, .3))), G('e8ffff', 1)).add(cone((0, y - .10, .02), (0, 1.12, .02), .12, .19, .02, .85, 8, .012), W, .04); P['head'] = h
     a = Part('torso', (.20, 1.20, 0)); a.add(cone((.19, 1.23, 0), (.26, .84, -.05), .06, .10, .02, 1, 6, .014), W); f = Part('arm_r', (.24, .98, -.03)); H = V(.26, .84, -.06)
     f.many([q for i in range(4) for q in spline([H + V((i - 1.5) * .022, .03, 0), H + V((i - 1.5) * .034, -.07, -.03), H + V((i - 1.5) * .036, -.15, -.015)], [.014, .011, .002])], D, .008); P['arm_r'], P['fore_r'] = a, f; mirror(P, 'arm'); mirror(P, 'fore'); return P
+
+def slime(u):  # 一團半透明的泥：表面冒泡，裡面泡著骨頭和長劍
+    c = u['color']; r = np.random.default_rng(9); t = Part('', (0, 0, 0), .014); S = (c, .05, .12, .10); D = (dk(c, .35), .05, .15, .05)
+    t.add(cut(ell((0, .30, 0), (.46, .42, .44)), box((0, -.3, 0), (1, .3, 1), 0)), S).add(cut(ell((0, .05, .02), (.60, .13, .58)), box((0, -.3, 0), (1, .3, 1), 0)), S, .12)
+    for i in range(9): q = r.uniform(0, 6.28); R = r.uniform(.42, .58); t.add(ell((math.sin(q) * R, .05, math.cos(q) * R), (.10, .045, .10)), S, .06)
+    for i in range(13): q = r.uniform(0, 6.28); z = r.uniform(.2, 1.25); b = V(.45 * math.sin(q) * math.cos(z), .30 + .41 * math.sin(z), .43 * math.cos(q) * math.cos(z)); t.add(ell(b, (float(r.uniform(.03, .07)),) * 3), S if i % 3 else D, .02)
+    t.sub(mir(ell((.15, .42, -.375), (.075, .085, .07))), D, .03).add(mir(ell((.15, .42, -.345), (.045, .055, .035))), G('f4ffb0', 1)).sub(cap((-.12, .24, -.45), (.12, .24, -.45), .035), D, .03)
+    t.add(cap((.20, .50, .10), (.34, .80, .16), .022), BONE, .01).add(ell((.345, .82, .165), (.04, .03, .03)), BONE, .01).add(box((-.22, .72, .05), (.03, .20, .008), .004, (.15, 0, .35)), STEEL, .004).add(box((-.285, .90, .08), (.075, .012, .016), .005, (.15, 0, .35)), GOLD, .004).add(cap((-.29, .91, .08), (-.325, 1.0, .10), .014), LEATH, .004)
+    return {'torso': t}
 
 def barrel(u):
     c = u['color']; W, I = C(c, .75), ('4a4f57', .8, .45, 0); t = Part('', (0, 0, 0), .014); prof = lambda y: .30 + .055 * math.cos((y - .47) * 3.0)
@@ -589,6 +628,15 @@ def prop(name):
         M1, M2 = (('cfe6f4', .1, .16, 0), ('9cc4de', .1, .12, 0)) if K == 'ice' else (('2a2226', .25, .28, 0), ('1b1518', .3, .22, 0))
         for i in range(6): a = i * 1.05 + r.uniform(0, .5); H = 1.75 if i == 0 else r.uniform(.6, 1.25); t = 0 if i == 0 else r.uniform(.22, .42); q = V(math.sin(a), 0, math.cos(a)); p.add(shard(q * (.0 if i == 0 else .22), q * (.22 + t * H) * (i > 0) + V(.08, H, 0), .20 if i == 0 else r.uniform(.10, .16), 6 if K == 'ice' else 5, a), (M1, M2)[i % 2])
         if K == 'obsid': p.many([ell((math.sin(a) * .26, .03, math.cos(a) * .26), (.16, .05, .13)) for a in np.arange(0, 6.2, 1.05)], G('ff5a14', .8))
+    elif K == 'fern':  # 一叢闊葉
+        p.cell = .022
+        for i in range(11 if name[-1] == '1' else 8):
+            q = i * 2.4 + r.uniform(0, .4); L = r.uniform(.55, .95); d_ = V(math.sin(q), 0, math.cos(q)); m = ('7fa050' if i % 2 else '5c8038', 0, .85, 0)
+            p.many([both(cap(d_ * L * a0 + V(0, .85 * math.sin(a0 * 2.4) * L, 0), d_ * L * a1 + V(0, .85 * math.sin(a1 * 2.4) * L, 0), .13 * (1.15 - a0), .13 * (1.1 - a1)), ell(d_ * L * (a0 + a1) / 2 + V(0, .85 * math.sin((a0 + a1) * 1.2) * L, 0), (.30, .075, .30))) for a0, a1 in ((0, .25), (.25, .5), (.5, .75), (.75, 1))], m, .02)
+        p.add(ell((0, .05, 0), (.16, .10, .16)), ('4a5a30', 0, 1, 0), .04)
+    elif K == 'spire':  # 被雷劈過的岩柱，裂縫發藍光
+        for i in range(5): q = i * 1.3 + r.uniform(0, .5); H = 1.9 if i == 0 else r.uniform(.5, 1.2); t_ = 0 if i == 0 else .28; u_ = V(math.sin(q), 0, math.cos(q)); p.add(shard(u_ * (.0 if i == 0 else .24), u_ * (.24 + t_ * H) * (i > 0) + V(.05, H, 0), .24 if i == 0 else r.uniform(.12, .2), 5, q), (ST, S2)[i % 2])
+        p.many(spline([(.02, .15, -.23), (-.05, .6, -.20), (.06, .95, -.17), (.0, 1.35, -.13)], [.016, .014, .012, .006]), G('8fa8ff', 1), .004)
     elif K == 'tomb':
         i = int(name[4:]); p.add(box((0, .06, 0), (.42, .08, .24), .03), S2)
         if i == 1: p.add(both(cap((0, .2, 0), (0, .78, 0), .34), box((0, .55, 0), (.4, .7, .085), .03)), ST).sub(tor((0, .8, -.09), .15, .022, (math.pi / 2, 0, 0)), S2, .005).many([], ST)
@@ -633,7 +681,7 @@ def prop(name):
         elif i == 2: p.add(cap((0, 0, 0), (.42, 1.65, .1), .022), WOOD).add(cone((.42, 1.63, .1), (.50, 1.95, .12), .05, .003), RS).add(both(box((.47, 1.45, .1), (.02, .16, .2), .006, (0, 0, -.25)), box((.4, 1.4, .2), (.3, .3, .14), 0)), C('9b2f26'))
         else: d = both(ell((0, .1, .05), (.36, .36, .10)), box((0, .3, 0), (.5, .3, .5), 0)); p.add((lambda q: d[0](q @ rotm((.45, 0, 0))), V(-.45, 0, -.35), V(.45, .6, .35)), C('7a3026')).add((lambda q: tor((0, .1, .0), .33, .03, (math.pi / 2, 0, 0))[0](q @ rotm((.45, 0, 0))), V(-.45, 0, -.35), V(.45, .6, .35)), RS)
     return {'prop': p}
-PROPS = ['pillar1', 'pillar2', 'wall1', 'wall2', 'rock1', 'rock2', 'rock3', 'brazier', 'tent', 'tree1', 'tree2', 'skull', 'relic1', 'relic2', 'relic3', 'ice1', 'ice2', 'obsid1', 'obsid2', 'tomb1', 'tomb2', 'tomb3', 'candle', 'lamp', 'cactus1', 'cactus2', 'jar', 'palm', 'dead1', 'dead2'] + ['crowd%d' % i for i in range(6)]
+PROPS = ['pillar1', 'pillar2', 'wall1', 'wall2', 'rock1', 'rock2', 'rock3', 'brazier', 'tent', 'tree1', 'tree2', 'skull', 'relic1', 'relic2', 'relic3', 'ice1', 'ice2', 'obsid1', 'obsid2', 'tomb1', 'tomb2', 'tomb3', 'candle', 'lamp', 'cactus1', 'cactus2', 'jar', 'palm', 'dead1', 'dead2', 'fern1', 'fern2', 'spire1', 'spire2'] + ['crowd%d' % i for i in range(6)]
 def make_prop(n): return n, glb('models/props/%s.glb' % n, prop(n))
 
 # ---------- 讀資料並輸出 ----------
@@ -646,7 +694,7 @@ def units():
             out[m[1]] = {'id': m[1], 'hero': hero, 'color': re.search(r'"color": Color\("(\w+)"\)', t)[1], 'weapon': g('weapon'), 'look': g('look', m[1]), 'elem': g('elem', 'phys'), 'boss': '"boss"' in t}
     return out
 def make(u):
-    P = {'wolf': quad, 'spider': spider, 'lizard': lizard, 'drake': lambda u: lizard(u, True), 'ghost': ghost, 'barrel': barrel}.get(u['look'], human)(u)
+    P = {'wolf': quad, 'spider': spider, 'lizard': lizard, 'drake': lambda u: lizard(u, True), 'ghost': ghost, 'barrel': barrel, 'slime': slime}.get(u['look'], human)(u)
     order = {}; left = dict(P)  # 父節點先寫
     while left:
         for n in list(left):

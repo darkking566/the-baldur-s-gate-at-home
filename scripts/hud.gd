@@ -257,6 +257,8 @@ func _build_info() -> void:
 
 
 func rebuild() -> void:
+	if battle.active == null: # 開打前自動放的招式（開場詠唱）還沒輪到誰
+		return
 	for c in order_row.get_children() + tiles.get_children():
 		c.get_parent().remove_child(c)
 		c.queue_free()
@@ -288,6 +290,8 @@ func rebuild() -> void:
 		t.disabled = battle.busy or battle.afford(u, s) != ""
 		t.hotkey = str(i + 1) if i < 9 else ""
 		t.count = battle.items[s.item] if s.has("item") else -1
+		t.cool = u.wait(s.id)
+		t.holes = Gems.slots(u, s.id) if u.skills.has(s.id) and not u.owner_unit else 0
 		t.chosen = battle.selected.get("id") == s.id
 		t.pressed.connect(battle.pick.bind(s))
 		t.mouse_entered.connect(func(): _hover_skill = s)
@@ -535,7 +539,7 @@ func _place_bars(a: Dictionary) -> void:
 		var named := _named(x, a)
 		var wide := 96.0 if x.boss else 58.0
 		if named:
-			wide = maxf(74.0, font.get_string_size(x.title, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 4)
+			wide = maxf(74.0, font.get_string_size(_name(x), HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 4)
 		var low := (27.0 if named else 9.0) + (18.0 if x.status.keys().any(func(k): return k != "disengage") else 0.0)
 		var box := Rect2(home[x].x - wide / 2, home[x].y - (22 if named else 3), wide, low + (22 if named else 3))
 		var from := box.position.y
@@ -660,7 +664,7 @@ func _draw_boss(x: Unit) -> void:
 	var rage := x.has("enrage")
 	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
 	overlay.draw_style_box(Look.box(Color(0.05, 0.04, 0.05, 0.8), 0, Color.TRANSPARENT, 4, 0), Rect2(at + Vector2(w / 2 - 80, -30), Vector2(160, 28)))
-	_text(overlay, at + Vector2(w / 2, -8), x.title + ("．狂暴" if rage else ""), 19, Color("ff8a68") if rage else Look.GOLD)
+	_text(overlay, at + Vector2(w / 2, -8), _name(x) + ("．狂暴" if rage else ""), 19, Color("ff8a68") if rage else Look.GOLD)
 	overlay.draw_style_box(Look.box(Color(0.05, 0.04, 0.05, 0.92), 0, Look.GOLD.darkened(0.25) if not rage else Color("ff5a3a").lerp(Color("8a2a1c"), pulse), 4, 2), Rect2(at - Vector2(4, 4), Vector2(w + 8, 20)))
 	overlay.draw_rect(Rect2(at, Vector2(w * _shown_hp.get(x, x.hp) / x.max_hp, 12)), Color("fff0c0"))
 	overlay.draw_rect(Rect2(at, Vector2(w * x.hp / x.max_hp, 12)), Color("d23a2c") if rage else Color("a8281f"))
@@ -715,6 +719,11 @@ func _draw_die(o: Dictionary) -> void:
 		_text(overlay, c + Vector2(0, r + 20), o.text, 15, line)
 
 
+## 敵人的名字後面帶等級
+func _name(x: Unit) -> String:
+	return x.title + ("　%d 級" % x.lvl if x.team == 1 else "")
+
+
 func _draw_bar(x: Unit, a: Dictionary) -> void:
 	var over := head(x)
 	if battle.cam.is_position_behind(over):
@@ -737,14 +746,17 @@ func _draw_bar(x: Unit, a: Dictionary) -> void:
 		overlay.draw_rect(Rect2(c.x - w / 2 + w * x.hp / x.max_hp - cut, c.y, cut, h), Color(1, 0.95, 0.8, 0.55 + 0.35 * sin(Time.get_ticks_msec() * 0.008)))
 	if x.temp > 0:
 		overlay.draw_rect(Rect2(c.x - w / 2, c.y, minf(w, w * x.temp / x.max_hp), 3), Color("9fd0ff"))
-	if x.boss or x.affix != "":
+	if x.boss or x.affixes:
 		overlay.draw_texture_rect(Look.icon("crown" if x.boss else "star"), Rect2(c.x - w / 2 - 22, c.y - 6, 18, 18), false, Color("ffc04a"))
+		if x.affixes: # 有幾個詞綴
+			_text(overlay, Vector2(c.x - w / 2 - 31, c.y + 9), str(x.affixes.size()), 15, Color("ffc04a"))
 	var cmd := battle.told()
 	if cmd and (x == cmd.by or x == cmd.target): # 旗子是指揮官，紅色交叉劍是被圍攻的人
+		overlay.draw_circle(Vector2(c.x + w / 2 + 13, c.y + 3), 12, Color(0.05, 0.03, 0.05, 0.85), true, -1, true) # 熔岩場地的地面也是橘色，要有底才看得清
 		overlay.draw_texture_rect(Look.icon("banner" if x == cmd.by else "swords"), Rect2(c.x + w / 2 + 4, c.y - 6, 18, 18), false, Color("ffb347") if x == cmd.by else Color("ff6a55"))
 	var named := _named(x, a)
 	if named:
-		_text(overlay, c + Vector2(0, -7), x.title, 15, Color.WHITE)
+		_text(overlay, c + Vector2(0, -7), _name(x), 15, Color.WHITE)
 		_text(overlay, c + Vector2(0, h + 15), "%d/%d" % [x.hp, x.max_hp] if x.alive() else "倒下", 13, Color("f0e6d2"))
 	_draw_estimate(x, a, c + Vector2(0, -26 if named else -8))
 	var ids := x.status.keys().filter(func(k): return k != "disengage")
@@ -779,7 +791,7 @@ func _draw_tip(a: Dictionary) -> void:
 	if not a.get("threat", []).is_empty():
 		lines.append("！會被藉機攻擊：" + "、".join(a.threat.map(func(x): return x.title)))
 	if not a.get("hazard", []).is_empty():
-		lines.append("！會踏進" + "、".join(a.hazard.map(func(sf): return Data.SURFACES[sf.id].name)))
+		lines.append("！會踏進" + "、".join(a.hazard.map(func(sf): return sf.get("name", Data.SURFACES[sf.id].name))))
 	if a.has("hits") and a.hits.any(func(x): return x.team == battle.active.team and a.has("est")):
 		lines.append("！會傷到隊友")
 	if a.get("path", []).size() > 1 and a.has("s"):

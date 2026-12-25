@@ -96,6 +96,11 @@ I.update({  # 同一職業的技能列裡不能出現兩個一樣的圖，所以
  'portal': s('M32 4 C50 4 54 20 54 32 C54 44 50 60 32 60 C14 60 10 44 10 32 C10 20 14 4 32 4 Z', 5) + p('M32 14 L43 32 L32 50 L21 32 Z'),
  'surge': s('M12 30 L32 10 L52 30', 7) + s('M12 46 L32 26 L52 46', 7) + s('M12 62 L32 42 L52 62', 5),
 })
+I.update({
+ 'vial': p('M22 4 H42 V10 H39 V24 L50 50 C52 56 48 61 42 61 H22 C16 61 12 56 14 50 L25 24 V10 H22 Z') + p('M29.5 32 H34.5 V39 H41 V44 H34.5 V52 H29.5 V44 H23 V39 H29.5 Z', HOLE),
+ 'flash': star(4, 30, 7) + star(4, 17, 5, 32, 32, -45) + c(32, 32, 5, HOLE),
+ 'smoke': c(18, 42, 12) + c(34, 36, 15) + c(48, 44, 11) + c(28, 18, 8) + c(43, 12, 5) + c(17, 26, 4) + p('M8 48 H58 V56 H8 Z'),
+})
 os.makedirs('icons', exist_ok=True)
 for k, g in I.items():
     open(f'icons/{k}.svg', 'w').write(f'<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 64 64">{g}</svg>')

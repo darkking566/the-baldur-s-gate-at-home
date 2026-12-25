@@ -14,7 +14,7 @@ static func title() -> Backdrop:
 	a.theme = Data.THEMES.values().pick_random()
 	b.add_child(a)
 	a._visuals() # 不蓋障礙物，留空場給主角
-	var boss: String = Data.BOSS_ORDER.pick_random()
+	var boss: String = Data.BOSS_ORDER.pick_random().pick_random()
 	b._actor(Data.ENEMIES[boss], boss, 1, Vector3(2.6, 0, -3.4), PI + 0.35)
 	var cast := Data.CLASSES.keys()
 	cast.shuffle()
