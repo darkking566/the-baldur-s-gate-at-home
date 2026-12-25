@@ -31,7 +31,12 @@ var skills: Array = []
 var perks: Array = []
 var mastery := {} # 技能代號 -> 精通路線
 var res := {}
-var path := "" # 流派
+var path := "" # 點數最多的流派，由 Run.rebuild 更新
+var start: Array = [] # 起手技能
+var talents: Array = [] # 點過的天賦，照順序，見 Talents
+var sockets := {} # 技能代號 -> 裝著的寶石，普通攻擊是 "attack"，見 Gems
+var holes := {} # 打過孔的技能
+var souls := {} # 裝著「飲魂成長」的招式 -> 擊倒數
 var weapon_lv := 0
 var armor_lv := 0
 var gear := {} # 欄位（Data.WORN）-> 裝備
@@ -47,7 +52,7 @@ var tally := {"dmg": 0, "heal": 0, "kills": 0, "taken": 0}
 var boss := false
 var wits := 2 # 見 Data.WITS
 var hosted := false # 玩家把這名鬥士交給 AI；跨場次保留，不進存檔
-var affix := ""
+var affixes: Array = [] # 精英詞綴，見 Data.AFFIXES
 var owner_unit: Unit # 召喚者
 var status := {} # id -> 剩餘回合
 var taunter: Unit
@@ -57,6 +62,26 @@ var move := 0.0
 var reaction := true
 var used := {} # 每回合一次的效果；"battle_" 開頭的是每場一次
 var body: Figure
+# 以下是單場戰鬥用的，每場由 fresh() 清空
+var cool := {} # 技能代號 -> 還要等幾個自己的回合
+var moved := 0.0 # 本回合走了幾公尺
+var casts := 0 # 本回合用過幾招
+var grudge := 0 # 上回合之後：1 有隊友受傷、2 有隊友倒下
+var giver := {} # 狀態 -> 是誰給的
+var debt := {} # 下回合要還的：move 移動減半、bonus 沒有附贈動作、action 多幾個動作
+var brand := "" # 下次受到這個屬性會多受五成
+var hot := [] # 緩釋治療 [每回合, 剩幾回合]
+var fuse: Unit # 護盾被打破時替誰爆炸
+var barb := 0 # 荊棘護罩的傷害
+var fury := 0 # 戰意的傷害加成
+var virulent := false # 中毒傷害加倍
+var forted := false # 移動堡壘保護中
+var patron: Unit # 擊倒敵人時誰恢復能量
+var mirror := false # 鏡影等著重複下一招
+var gift := {} # 召喚物身上的寶石效果
+var might := 1.0 # 傷害倍率（召喚寶石）
+var prop := false # 圖騰與分身：不行動、不算隊友
+var model := "" # 借用別的模型
 
 
 static func make(id: String, from: Dictionary, side: int) -> Unit:
@@ -71,12 +96,15 @@ static func make(id: String, from: Dictionary, side: int) -> Unit:
 	u.look = from.get("look", id)
 	u.size = from.get("size", 1.0)
 	u.sneak = from.get("sneak", 0)
+	u.leech = from.get("leech", 0)
 	u.elem = from.get("elem", "phys")
 	u.res = from.get("res", {})
 	u.perks = from.get("perks", []).duplicate()
 	u.boss = from.has("boss")
 	u.wits = from.get("wits", 2)
-	u.skills = from.skills.slice(0, 2) if from.has("paths") else from.skills.duplicate()
+	u.model = from.get("model", "")
+	u.skills = from.skills.duplicate()
+	u.start = u.skills.duplicate()
 	u.refill()
 	if not bare:
 		u.body = Figure.new()
@@ -111,24 +139,61 @@ func scale_to(round_no: int, hard: Dictionary) -> void:
 	dmg += l + late / 3 + hard.dmg
 	save += l
 	ac += l / 2
+	var ranks: Dictionary = Data.RANKS.get(cls, {})
+	for k in ranks:
+		if lvl >= k:
+			learn(ranks[k])
 	refill()
 
 
-func add_affix(id: String) -> void:
-	var a: Dictionary = Data.AFFIXES[id]
-	affix = id
-	title = a.name + title
-	max_hp = roundi(max_hp * a.hp)
-	for k in ["dmg", "ac", "speed", "init", "leech"]:
-		set(k, get(k) + a.get(k, 0))
-	if a.has("perk") and not perks.has(a.perk):
-		perks.append(a.perk)
-	if a.has("size"):
-		size *= a.size
-		scale = Vector3.ONE * size
+## 敵人學會一招或一個被動
+func learn(id: String) -> void:
+	if Data.PERKS.has(id):
+		if not perks.has(id):
+			perks.append(id)
+	elif not skills.has(id):
+		skills.append(id)
+		max_sp += 2
+
+
+## 抽幾個適合這個單位、不重複的詞綴
+func roll_affixes(count: int, rng: RandomNumberGenerator) -> void:
+	var pool := Data.AFFIXES.keys().filter(func(k):
+		var a: Dictionary = Data.AFFIXES[k]
+		return not (boss and a.has("mob")) and a.get("need", "") != ("near" if atk[2] > 3 else "far") \
+			and not perks.has(a.get("perk", "")) and not skills.has(a.get("skill", "")))
+	var got := []
+	while got.size() < count and not pool.is_empty():
+		got.append(pool.pop_at(rng.randi() % pool.size()))
+	if got:
+		add_affixes(got)
+
+
+func add_affixes(ids: Array) -> void:
+	affixes = ids
+	title = Data.AFFIXES[ids[0]].name + title # 名字只放第一個，其餘看數量與說明
+	var more := 1.0
+	var shield := 0.0
+	for id in ids:
+		var a: Dictionary = Data.AFFIXES[id]
+		more += a.get("hp", 1.0) - 1.0
+		shield += a.get("shield", 0.0)
+		for k in ["hit", "dmg", "ac", "speed", "init", "leech"]:
+			set(k, get(k) + a.get(k, 0))
+		for k in ["perk", "skill"]:
+			if a.has(k):
+				learn(a[k])
+		if a.has("res"):
+			res = res.duplicate() # 原本的表是常數
+			for e in a.res:
+				res[e] = res.get(e, 1.0) * a.res[e]
+		size *= a.get("size", 1.0)
+	scale = Vector3.ONE * size
+	max_hp = roundi(max_hp * more)
 	if body:
 		body.elite_glow()
 	refill()
+	temp = roundi(max_hp * shield)
 
 
 ## 召喚物跟著召喚者成長
@@ -189,7 +254,37 @@ func perk(id: String) -> bool:
 
 
 func armor() -> int:
-	return ac + (3 if has("guard") else 0)
+	return ac + (3 if has("guard") else 0) - (2 if has("sunder") else 0) - (4 if has("open") else 0)
+
+
+## 冷卻還要等幾個回合。剛用掉的這一回合不算
+func wait(id: String) -> int:
+	return cool.get(id, 0) - int(used.has("fired_" + id))
+
+
+## 身上有哪些負面狀態
+func ills() -> Array:
+	return status.keys().filter(func(k): return Data.STATUS[k].has("bad"))
+
+
+func fresh() -> void:
+	status.clear()
+	used.clear()
+	cool.clear()
+	giver.clear()
+	debt.clear()
+	hot = []
+	moved = 0.0
+	casts = 0
+	grudge = 0
+	brand = ""
+	fuse = null
+	barb = 0
+	fury = 0
+	virulent = false
+	forted = false
+	patron = null
+	mirror = false
 
 
 func save_bonus() -> int:
@@ -202,13 +297,23 @@ func dc() -> int:
 
 func begin_turn(first: bool) -> void:
 	action = 1 + int(has("haste")) + int(has("enrage")) + int(first and perk("firstmover"))
-	bonus = 1 + int(perk("twin"))
+	bonus = 1 + int(perk("twin")) - int(first and perk("clumsy"))
 	reaction = true
 	for k in used.keys():
 		if not k.begins_with("battle_"):
 			used.erase(k)
-	status.erase("disengage")
-	move = speed + (3.0 if has("haste") else 0.0) + (3.0 if perk("flow") else 0.0)
+	for k in ["disengage", "endure", "open"]:
+		status.erase(k)
+	moved = 0.0
+	casts = 0
+	move = speed + (3.0 if has("haste") else 0.0) + (3.0 if perk("flow") else 0.0) + (4.0 if has("quick") else 0.0)
+	status.erase("quick")
+	action += debt.get("action", 0)
+	if debt.has("bonus"):
+		bonus = 0
+	if debt.has("move"):
+		move *= 0.5
+	debt.clear()
 	if has("rooted"):
 		move = 0
 	if has("slow"):
@@ -226,12 +331,19 @@ func end_turn() -> void:
 	action = 0
 	bonus = 0
 	move = 0
+	grudge = 0
+	for k in cool.keys():
+		cool[k] -= 1
+		if cool[k] <= 0:
+			cool.erase(k)
 	for k in status.keys():
-		if k in ["disengage", "prone", "enrage"]:
+		if k in ["disengage", "prone", "enrage", "endure", "open", "quick"]:
 			continue
 		status[k] -= 1
 		if status[k] <= 0:
 			status.erase(k)
+	virulent = virulent and has("poison")
+	forted = forted and has("guard")
 
 
 func refresh_pose() -> void:

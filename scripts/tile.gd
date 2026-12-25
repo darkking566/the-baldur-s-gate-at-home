@@ -6,6 +6,8 @@ var skill := {}
 var hotkey := ""
 var count := -1
 var chosen := false
+var cool := 0 # 還要冷卻幾回合
+var holes := 0 # 插槽數，0 就不畫
 
 
 static func make(s: Dictionary, px := 58.0) -> Tile:
@@ -53,6 +55,18 @@ func _draw() -> void:
 		draw_circle(at, 8.5, Color(0, 0, 0, 0.6))
 		draw_colored_polygon(star, Look.GOLD * Color(dim, dim, dim, 1.0))
 	var f := get_theme_default_font()
+	var set_in: Array = skill.get("g", {}).keys()
+	for i in maxi(holes, set_in.size()): # 右側由上往下：裝了什麼寶石
+		var m := Vector2(size.x - 7, 25 + i * 10)
+		draw_circle(m, 4.4, Color(0, 0, 0, 0.75))
+		if i < set_in.size():
+			draw_circle(m, 3.3, Gems.KINDS[Gems.GEMS[set_in[i]].kind].color * Color(dim, dim, dim, 1.0))
+		else:
+			draw_arc(m, 3.0, 0, TAU, 12, Color(0.6, 0.55, 0.45), 1.0)
+	if cool > 0:
+		var w := f.get_string_size(str(cool), HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
+		draw_string_outline(f, Vector2((size.x - w) / 2, size.y / 2 + 10), str(cool), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, 8, Color(0, 0, 0, 0.9))
+		draw_string(f, Vector2((size.x - w) / 2, size.y / 2 + 10), str(cool), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color("9fd0ff"))
 	if hotkey:
 		draw_string_outline(f, Vector2(6, 16), hotkey, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0, 0, 0, 0.8))
 		draw_string(f, Vector2(6, 16), hotkey, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.85, 0.8, 0.7) * dim)

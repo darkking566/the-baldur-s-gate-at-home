@@ -1,7 +1,7 @@
 extends Node
 ## 流程：標題 → 選隊伍 → 選挑戰 → 戰鬥 → 選挑戰……每三場進營地，直到全隊倒下。
 
-const TABS := {"up": ["升級", "star"], "gear": ["裝備", "plate"], "shop": ["商店", "coin"], "items": ["道具", "potion"]}
+const TABS := {"up": ["天賦", "star"], "gems": ["寶石", "crown"], "gear": ["裝備", "plate"], "shop": ["商店", "coin"], "items": ["道具", "potion"]}
 
 var run: Run
 var saved: Run # 標題讀到的存檔，按「繼續」才會接手
@@ -12,6 +12,9 @@ var shown := "fighter" # 選隊伍時右側說明的職業
 var difficulty := "normal"
 var chosen: Unit # 營地裡目前選中的英雄
 var tab := "up"
+var node_at := "" # 天賦盤上選取的天賦
+var skill_at := "" # 寶石頁選取的招式
+var trade := [] # 三換一已經挑好的寶石
 
 var layer := CanvasLayer.new()
 var ui := Control.new()
@@ -123,11 +126,9 @@ func _fight(contract: Dictionary) -> void:
 	battle.rng.randomize()
 	battle.setup(run.party, run.round_no + 1, run.items, contract, run.difficulty)
 	battle.hud.menu_button.pressed.connect(show_pause)
-	battle.hud.write("[color=#d8b25c]第 %d 場．%s．%s[/color]" % [run.round_no + 1, Data.THEMES[contract.theme].name, Data.MODS[contract.mod].name])
+	battle.hud.write("[color=#d8b25c]第 %d 場．%s．%s[/color]" % [run.round_no + 1, Data.THEMES[contract.theme].name, Data.match_name(contract)])
 	if not Settings.seen_help:
-		Settings.seen_help = true
-		Settings.keep()
-		show_help()
+		_coach()
 	battle.run()
 	var win: bool = await battle.finished
 	Sound.play("victory" if win else "defeat")
@@ -138,6 +139,8 @@ func _fight(contract: Dictionary) -> void:
 	await get_tree().create_timer(1.6 + (1.0 + 0.3 * feats.size() if win and feats else 0.0)).timeout
 	if battle == null: # 這段空檔裡從暫停選單離開了
 		return
+	var battle_found := battle.found
+	var battle_purse := battle.purse
 	for u in run.party:
 		battle.remove_child(u)
 	battle.queue_free()
@@ -151,17 +154,61 @@ func _fight(contract: Dictionary) -> void:
 	var fresh := run.goals(contract, feats)
 	if not fresh.is_empty():
 		Settings.unlock(fresh) # 先解鎖，這次營地就可能抽到
+	for f in contract.foes + contract.get("next", []):
+		Settings.kills[f] = Settings.kills.get(f, 0) + 1
+	if contract.get("title", false):
+		Settings.crowns[run.difficulty] = Settings.crowns.get(run.difficulty, 0) + 1
+	Settings.keep()
 	var tips := run.tips(contract, feats)
-	var camp := run.win(contract, feats)
+	var camp := run.win(contract, feats, battle_found, battle_purse)
 	if camp:
 		chosen = run.party[0]
 		tab = "up"
 		show_camp()
 	else:
-		show_contracts(contract.merged({"tips": tips}))
+		show_contracts(contract.merged({"tips": tips, "purse": battle_purse}))
 	if not fresh.is_empty():
 		Sound.play("level")
 		show_unlocks(fresh)
+
+
+## 第一次玩：左上角一張小清單，做過就打勾，全部做完就收起來
+func _coach() -> void:
+	var holder := MarginContainer.new()
+	holder.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	holder.offset_left = 24
+	holder.grow_vertical = Control.GROW_DIRECTION_BOTH
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	battle.hud.root.add_child(holder)
+	var v := _panel(holder, 330)
+	_label(v, "第一次上場", 20, Look.GOLD)
+	var steps := {"move": "點地面走過去", "hit": "點敵人用武器攻擊", "skill": "按數字鍵或下方圖示放一招", "end": "按空白鍵結束回合"}
+	var lines := {}
+	for k in steps:
+		var h := _hbox(v, 10)
+		var mark := _pic(h, Look.icon("target"), 22, Look.DIM)
+		lines[k] = [mark, _label(h, steps[k], 17)]
+	_wrap(v, "游標停在敵人身上會看到命中率。完整說明在 Esc 選單。", 14, Look.DIM)
+	var here := battle
+	var tick := Timer.new()
+	tick.wait_time = 0.2
+	tick.autostart = true
+	holder.add_child(tick)
+	tick.timeout.connect(func():
+		for k in lines:
+			if here.taught.has(k) and lines[k][0].modulate != Look.GREEN:
+				lines[k][0].texture = Look.icon("star")
+				lines[k][0].modulate = Look.GREEN
+				lines[k][1].modulate = Look.GREEN
+				Sound.play("level")
+		if here.taught.size() >= steps.size() or here.turn_no > 4:
+			tick.stop()
+			Settings.seen_help = true
+			Settings.keep()
+			var tw := holder.create_tween()
+			tw.tween_interval(1.5)
+			tw.tween_property(holder, "modulate:a", 0.0, 0.6)
+			tw.tween_callback(holder.queue_free))
 
 
 ## 勝利橫幅下面依序蓋上這場的精彩表現與打賞
@@ -211,6 +258,8 @@ func _page(dark: float, id: String) -> Control:
 	for side in ["left", "right", "top", "bottom"]:
 		m.add_theme_constant_override("margin_" + side, 32)
 	ui.add_child(m)
+	# 換行的字在第一次排版前寬度是零，會先把整頁撐高；撐大後不會自己縮回來，所以要重新貼齊
+	m.minimum_size_changed.connect(func(): m.set_anchors_and_offsets_preset.call_deferred(Control.PRESET_FULL_RECT))
 	if id != _shown_page: # 換頁才演進場；同一頁買東西重畫時不動
 		_shown_page = id
 		_enter.call_deferred(m)
@@ -274,6 +323,18 @@ func _label(to: Node, text: String, size := 17, color := Look.TEXT) -> Label:
 	l.text = text
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
+	to.add_child(l)
+	return l
+
+
+## 會自動換行的字。換行要在放進畫面之前設好，不然整頁會先被一長行撐寬，之後縮不回來
+func _wrap(to: Node, text: String, size := 17, color := Look.TEXT) -> Label:
+	var box := Node.new()
+	var l := _label(box, text, size, color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 220
+	box.remove_child(l)
+	box.free()
 	to.add_child(l)
 	return l
 
@@ -432,7 +493,7 @@ func show_title(note := "") -> void:
 	v.custom_minimum_size.x = 430
 	_spring(v)
 	_heading(v, "無盡競技場", 88)
-	_label(v, "四名鬥士，沒有終點。看你們能撐過幾場。", 20)
+	_label(v, "四名鬥士，沒有終點。第 %d 場打敗冠軍，再看能撐多遠。" % Run.TITLE_ROUND, 19)
 	_label(v, "", 8)
 	if saved:
 		var c := _card(v, "繼續挑戰", _continue)
@@ -448,15 +509,17 @@ func show_title(note := "") -> void:
 		_label(t, "已完成 %d 場．%s" % [saved.round_no, Data.DIFFICULTY[saved.difficulty].name], 14, Look.DIM)
 	elif FileAccess.file_exists(Run.save_path):
 		_label(v, "找到存檔，但讀不出來。開始新挑戰會刪除它。", 16, Look.RED)
-	for o in [["新的挑戰", show_recruit], ["解鎖目標　%d / %d" % [Settings.unlocked.size(), Data.UNLOCKS.size()], show_unlocks], ["玩法說明", show_help], ["設定", show_settings], ["離開遊戲", get_tree().quit]]:
-		_button(v, o[0], o[1], true, 21).custom_minimum_size.y = 50
+	for o in [["新的挑戰", show_recruit], ["解鎖目標　%d / %d" % [Settings.unlocked.size(), Data.UNLOCKS.size()], show_unlocks], ["圖鑑", show_codex], ["玩法說明", show_help], ["設定", show_settings], ["離開遊戲", get_tree().quit]]:
+		_button(v, o[0], o[1], true, 21).custom_minimum_size.y = 48
 	_spring(v)
 	var best := []
 	for k in Data.DIFFICULTY:
-		best.append("%s %d 場" % [Data.DIFFICULTY[k].name, Settings.best.get(k, 0)])
+		if Settings.open(Data.DIFFICULTY[k]):
+			best.append("%s %d 場%s" % [Data.DIFFICULTY[k].name, Settings.best.get(k, 0), "（冠軍 ×%d）" % Settings.crowns[k] if Settings.crowns.get(k, 0) else ""])
 	if note:
 		_label(v, note, 16, Look.GOLD)
 	_label(v, "最佳紀錄　" + "　".join(best), 16, Look.DIM)
+	_label(v, "版本 %s" % ProjectSettings.get_setting("application/config/version"), 14, Look.DIM)
 
 
 func _continue() -> void:
@@ -522,7 +585,7 @@ func show_recruit() -> void:
 	var dv := _vbox(row, 6)
 	dv.alignment = BoxContainer.ALIGNMENT_CENTER
 	var dh := _hbox(dv, 6)
-	for k in Data.DIFFICULTY:
+	for k in Data.DIFFICULTY.keys().filter(func(x): return Settings.open(Data.DIFFICULTY[x])):
 		var b := _button(dh, Data.DIFFICULTY[k].name, _set_difficulty.bind(k))
 		b.custom_minimum_size.x = 96
 		if k == difficulty:
@@ -557,14 +620,13 @@ func _show_class(info: VBoxContainer, id: String) -> void:
 		_label(stats, x[1], 18)
 	_model(top, id, k)
 	var list := _scroll(info)
-	for i in k.skills.size():
-		_skill_line(list, k.skills[i], "" if i < 2 else "　升級可學")
+	_label(list, "起手技能", 17, Look.GOLD)
+	for x in k.skills:
+		_skill_line(list, x, "")
+	_label(list, "天賦盤的四個流派，可以混著點", 17, Look.GOLD)
 	for p in k.paths.values():
-		_label(list, "流派：%s（%d 級）" % [p.name, Run.PATH_LEVEL], 17, Look.GOLD)
-		var t := _label(list, Data.perk_text(p.perk), 14, Look.DIM)
-		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		for x in p.skills:
-			_skill_line(list, x, "")
+		var words := "[color=#ffd873]%s[/color]　%s、%s\n[color=#b3a994]%s\n大型天賦．%s[/color]" % [p.name, Data.SKILLS[p.skills[0]].name, Data.SKILLS[p.skills[1]].name, Data.perk_text(p.perk), Data.perk_text(p.big)]
+		_rich(list, words, 14)
 
 
 ## 站在台座上的真人模型，出場時演一招
@@ -655,20 +717,24 @@ var _won := {}
 ## won 是剛打贏的那場；從營地或存檔過來就是空的
 func show_contracts(won := {}) -> void:
 	_won = won
+	if run.event:
+		show_event()
+		return
 	var kept := run.store()
+	_note_finds()
 	_set_scene("camp")
 	Sound.tune("music_camp")
 	var n := run.round_no + 1
-	var v := _vbox(_page(0.5, "contracts"), 14)
-	if won.is_empty():
-		_heading(v, "第 %d 場" % n, 46)
-	else:
-		_heading(v, "第 %d 場勝利" % run.round_no, 46)
+	var v := _vbox(_page(0.5, "contracts"), 8)
+	_heading(v, "第 %d 場" % n if won.is_empty() else "第 %d 場勝利" % run.round_no, 38)
 	var left := Run.CAMP_EVERY - run.round_no % Run.CAMP_EVERY
 	var note := "再打贏 %d 場就能進營地。" % left
 	if not won.is_empty():
-		note = "獲得 %d 金幣%s，%s%s" % [run.prize(won) + won.get("tips", 0), "（含觀眾打賞 %d）" % won.tips if won.get("tips", 0) > 0 else "", "全隊恢復五成生命與 1 點能量。" if run.boons.has("vigor") else "全隊恢復三成生命，能量不會恢復。", note]
-	_label(v, note, 18, Look.DIM)
+		note = "獲得 %d 金幣%s，%s%s" % [run.prize(won) + won.get("tips", 0) + won.get("purse", 0), "（含觀眾打賞 %d）" % won.tips if won.get("tips", 0) > 0 else "", "全隊恢復五成生命與 1 點能量。" if run.boons.has("vigor") else "全隊恢復三成生命，能量不會恢復。", note]
+	var news := _hbox(v, 24) # 寶石和說明並排，省一列高度
+	_label(news, note, 18, Look.DIM)
+	if won and run.new_gems:
+		_new_gems(news)
 	if not kept:
 		_label(v, "存檔失敗，關掉遊戲會失去進度！", 18, Look.RED)
 	var party := _hbox(v, 14)
@@ -695,17 +761,81 @@ func show_contracts(won := {}) -> void:
 			l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			l.mouse_filter = Control.MOUSE_FILTER_PASS
 			l.tooltip_text = _gear_tip(g)
-	_boon_line(v)
 	_spring(v)
 	var line := _hbox(v, 20)
-	_heading(line, "首領正在等你們" if Data.is_boss_round(n) else "選擇下一場挑戰", 28, Look.TEXT).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_heading(line, "冠軍戰：打贏就是新的冠軍" if n == Run.TITLE_ROUND else "首領正在等你們" if Data.is_boss_round(n) else "選擇下一場挑戰", 28, Look.TEXT).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_track(line)
 	var row := _hbox(v, 18)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	for c in run.contracts:
 		_contract(row, c)
 	_spring(v)
-	_button(v, "存檔並回標題", _to_title).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var foot := _hbox(v, 14)
+	_button(foot, "存檔並回標題", _to_title)
+	_boon_line(foot)
+	_spring(foot)
+	_button(foot, "調整寶石（袋子裡 %d 顆）" % run.gems.size(), show_gems, true, 21).icon = Look.icon("crown")
+	foot.get_child(-1).add_theme_constant_override("icon_max_width", 24)
+
+
+# ---------- 奇遇 ----------
+
+func show_event() -> void:
+	run.store()
+	_set_scene("camp")
+	Sound.tune("music_camp")
+	var e: Dictionary = Events.TABLE[run.event]
+	var v := _vbox(_page(0.6, "event"), 12)
+	_spring(v)
+	_medal(v, e.icon, Look.BLUE)
+	_heading(v, e.name, 50).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label(v, e.text, 21).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label(v, "金幣 %d" % run.gold, 18, Look.GOLD).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var h := _hbox(v, 14)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	for u in run.party:
+		var p := _panel(h, 200)
+		_label(p, u.title, 15)
+		_bar(p, float(u.hp) / u.max_hp, Color("b83a30"), "生命 %d / %d" % [u.hp, u.max_hp])
+		_bar(p, float(u.sp) / maxi(1, u.max_sp), Color("3f7fc0"), "能量 %d / %d" % [u.sp, u.max_sp])
+	var list := _vbox(v, 10)
+	list.custom_minimum_size.x = 760
+	list.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	for i in e.picks.size():
+		var o: Dictionary = e.picks[i]
+		_row(list, "dice" if o.has("odds") else "coin" if o.has("price") else "hand", Look.GOLD if o.has("odds") else Look.BLUE,
+			o.name, o.desc + ("（成功率 %d%%）" % roundi(o.odds * 100) if o.has("odds") else ""), str(o.price) if o.has("price") else "", _choose_event.bind(i), run.gold >= o.get("price", 0))
+	_spring(v)
+
+
+func _choose_event(i: int) -> void:
+	var lucky: bool = Events.TABLE[run.event].picks[i].has("odds")
+	var name: String = Events.TABLE[run.event].name
+	var was: int = run.party.reduce(func(sum, u): return sum + u.hp, 0)
+	var text := run.choose(i)
+	run.store()
+	show_contracts(_won)
+	Sound.play("crit" if run.party.reduce(func(sum, u): return sum + u.hp, 0) < was else "level" if lucky else "coin")
+	var v := _open_over(name, 620)
+	_wrap(v, text, 21)
+	_button(v, "繼續", _close_over, true, 21)
+
+
+## 圖鑑：把手上有的傳奇裝與寶石記下來
+func _note_finds() -> void:
+	var have := run.gems.duplicate()
+	var worn := run.stash.duplicate()
+	for u in run.party:
+		worn.append_array(u.gear.values())
+		for list in u.sockets.values():
+			have.append_array(list)
+	have.append_array(worn.filter(func(g): return g.legend != "").map(func(g): return g.legend))
+	var size := Settings.found.size()
+	for k in have:
+		if not Settings.found.has(k):
+			Settings.found.append(k)
+	if Settings.found.size() > size:
+		Settings.keep()
 
 
 func _contract(to: Node, c: Dictionary) -> void:
@@ -721,7 +851,8 @@ func _contract(to: Node, c: Dictionary) -> void:
 	foes.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	foes.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ids := []
-	for f in c.foes:
+	var crowd: Array = c.foes + c.get("next", [])
+	for f in crowd:
 		if not ids.has(f):
 			ids.append(f)
 	for f in ids:
@@ -729,9 +860,9 @@ func _contract(to: Node, c: Dictionary) -> void:
 		t.alignment = BoxContainer.ALIGNMENT_CENTER
 		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_pic(t, Look.face_of(f, self), 96 if Data.ENEMIES[f].has("boss") else minf(78, 400.0 / ids.size()))
-		var k: int = c.foes.count(f)
+		var k: int = crowd.count(f)
 		_label(t, Data.ENEMIES[f].name + (" ×%d" % k if k > 1 else ""), 13).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var d := _label(v, m.desc + ("半血時%s：%s。" % [Data.PHASES[c.foes[0]].name, Data.PHASES[c.foes[0]].desc] if c.mod == "boss" and Data.PHASES.has(c.foes[0]) else "") + ("　有 %d 名精英。" % c.elites if c.elites > 0 and c.mod != "elite" else ""), 15)
+	var d := _label(v, m.desc + ("半血時%s：%s。" % [Data.PHASES[c.foes[0]].name, Data.PHASES[c.foes[0]].desc] if c.mod == "boss" and Data.PHASES.has(c.foes[0]) else "") + _threat(c), 15)
 	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var team := Data.squad_in(c.foes)
@@ -749,6 +880,23 @@ func _contract(to: Node, c: Dictionary) -> void:
 	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pic(g, Look.icon("coin"), 22, Look.GOLD)
 	_label(g, "%d 金幣%s" % [run.prize(c), "＋兩件裝備" if m.has("prize") or c.mod == "boss" else "＋一件裝備"], 19, Look.GOLD)
+	_label(g, "＋%d 寶石" % (1 + c.elites), 19, Color("9fe0ff"))
+	if c.get("gem", ""):
+		var x: Dictionary = Gems.GEMS[c.gem]
+		_label(g, "場上可撿", 15, Look.DIM)
+		_pic(g, Look.icon(x.icon), 20, Gems.KINDS[x.kind].color)
+		_label(g, x.name, 16, Gems.KINDS[x.kind].color)
+
+
+## 合約卡上的敵人等級與詞綴數
+func _threat(c: Dictionary) -> String:
+	var n := run.round_no + 1
+	var t := "\n敵人 %d 級" % (1 + (n - 1) / 3)
+	if c.elites > 0:
+		t += "．%d 名精英，各 %d 個詞綴" % [c.elites, Data.affix_count(n) + int(c.mod == "elite")]
+	if c.mod == "boss" and Data.affix_count(n, true) > 0:
+		t += "．首領 %d 個詞綴" % Data.affix_count(n, true)
+	return t
 
 
 ## 合約卡上方的場地實景：圖往下淡出，左下是賽制與場地名，右上是規則圖示
@@ -780,7 +928,7 @@ func _vista(to: Node, c: Dictionary) -> void:
 	words.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	words.offset_left = 8
 	words.alignment = BoxContainer.ALIGNMENT_END
-	for l in [_heading(words, m.name, 32, hot), _label(words, "%s：%s" % [Data.THEMES[c.theme].name, Data.THEMES[c.theme].rule], 15)]:
+	for l in [_heading(words, Data.match_name(c), 32, hot), _label(words, "%s：%s" % [Data.THEMES[c.theme].name, Data.THEMES[c.theme].rule], 15)]:
 		l.add_theme_color_override("font_outline_color", Color(0.03, 0.02, 0.04, 0.85))
 		l.add_theme_constant_override("outline_size", 7)
 
@@ -983,6 +1131,9 @@ func _gear_row(to: Node, g: Dictionary, right: String, action: Callable, enabled
 	_label(v, "%s　%s%s%s" % [Data.gear_name(g), Data.RARES[g.rare].name, "．%s專用" % Data.CLASSES[g.cls].name if g.cls else "", "．%s核心" % Data.CLASSES[g.cls].paths[path].name if path else ""], 17, tint)
 	var best: bool = g.mods.keys().any(func(m): return Data.tier(g, m) == 1) # 有 T1 就用亮綠色，掃一眼就看得到
 	var lines := [[Data.mods_text(g), Color("8df0a0") if best else Look.TEXT], [Data.gear_effect(g), Look.GOLD]]
+	var kit: String = Data.LEGENDS[g.legend].get("set", "") if g.legend else ""
+	if kit and run.can_wear(u, g):
+		lines.append(["%s身上有 %d 件同套裝" % [u.title, Run.set_count(u, kit)], Look.BLUE])
 	if run.can_wear(u, g) and not u.gear.values().has(g):
 		for k in Run.slots_for(g):
 			if u.gear.has(k):
@@ -1035,6 +1186,32 @@ func _to_title() -> void:
 
 
 # ---------- 營地 ----------
+
+## 打贏冠軍戰：退場留名，或繼續無盡挑戰
+func show_crown() -> void:
+	run.store()
+	_set_scene("camp")
+	Sound.tune("music_title")
+	var v := _vbox(_page(0.5, "crown"), 12)
+	_spring(v)
+	_medal(v, "crown", Look.GOLD)
+	_heading(v, "新的冠軍！", 78).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label(v, "你們在第 %d 場擊敗了不敗冠軍。難度：%s" % [run.round_no, Data.DIFFICULTY[run.difficulty].name], 22).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var h := _hbox(v, 20)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	for u in run.party:
+		var p := _panel(h, 200)
+		_pic(p, Look.face(u, self), 110).size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_label(p, "%s　%d 級" % [u.title, u.lvl], 18).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label(v, "競技場沒有最後一場。之後每三場仍有首領，敵人會越來越強。", 17, Look.DIM).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var foot := _hbox(v, 18)
+	foot.alignment = BoxContainer.ALIGNMENT_CENTER
+	_button(foot, "光榮退場，結束這一輪", show_end.bind(true), true, 21).custom_minimum_size = Vector2(320, 62)
+	_button(foot, "繼續無盡挑戰", func():
+		run.crown = false
+		show_camp(), true, 23).custom_minimum_size = Vector2(320, 62)
+	_spring(v)
+
 
 ## 打贏首領後，進營地前先選一個祝福
 func show_boons() -> void:
@@ -1120,9 +1297,13 @@ func _boon_line(to: Node) -> void:
 
 
 func show_camp() -> void:
+	if run.crown:
+		show_crown()
+		return
 	if not run.boon_offers.is_empty():
 		show_boons()
 		return
+	_note_finds()
 	var kept := run.store() # 每次買東西、升級都會重畫營地，順便存檔
 	_set_scene("camp")
 	Sound.tune("music_camp")
@@ -1142,35 +1323,43 @@ func show_camp() -> void:
 	var cols := _hbox(v, 14)
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_camp_party(cols)
-	var middle := _vbox(cols, 8) # 戰利品放在營火下方，不擠壓兩側
-	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_spring(middle)
+	var broad := tab in ["up", "gems"] # 圓盤與寶石台要整片版面
+	if not broad:
+		_spring(cols)
 	var right := _panel(cols, 560)
+	if broad:
+		right.get_parent().size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var tabs := _hbox(right, 8)
+	var can_forge := run.party.any(func(x): return run.gold >= mini(run.weapon_price(x), run.armor_price(x)))
 	for k in TABS:
-		var b := _button(tabs, TABS[k][0], _tab.bind(k))
+		var hint := "（%d 件戰利品）" % run.stash.size() if k == "gear" and run.stash else "（%d）" % run.gems.size() if k == "gems" and run.gems else "（可強化）" if k == "shop" and can_forge else "（用完了）" if k == "items" and run.items.values().max() == 0 else ""
+		var b := _button(tabs, TABS[k][0] + hint, _tab.bind(k))
 		b.icon = Look.icon(TABS[k][1])
 		b.expand_icon = true
 		b.add_theme_constant_override("icon_max_width", 22)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if k == tab:
 			b.add_theme_stylebox_override("normal", Look.picked())
-	var list := _scroll(right)
 	match tab:
-		"up": _camp_upgrades(list)
-		"gear":
-			_worn(list, show_camp)
-			_bag(list, show_camp)
-		"shop": _camp_shop(list)
-		"items": _camp_items(list)
-	_keep_scroll(list)
-	var waiting := run.party.filter(func(x): return run.points.get(x, 0) > 0).size()
+		"up": _camp_talents(right)
+		"gems": _bench(right, show_camp, true)
+		_:
+			var list := _scroll(right)
+			match tab:
+				"gear":
+					_worn(list, show_camp)
+					_bag(list, show_camp)
+				"shop": _camp_shop(list)
+				"items": _camp_items(list)
+			_keep_scroll(list)
+	var waiting: int = run.party.reduce(func(sum, x): return sum + run.points.get(x, 0), 0)
 	var foot := _hbox(v, 14)
 	_button(foot, "存檔並回標題", _to_title)
 	_spring(foot)
-	var go := _button(foot, "出發%s" % ("（還有 %d 人沒選升級）" % waiting if waiting else ""), show_contracts, waiting == 0, 24)
+	var go := _button(foot, "出發%s" % ("（還有 %d 點天賦沒用，可以留著）" % waiting if waiting else ""), show_contracts, true, 24)
 	go.custom_minimum_size = Vector2(560, 60)
+	if run.gem_picks:
+		_offer_gems()
 
 
 func _camp_party(to: Node) -> void:
@@ -1190,59 +1379,286 @@ func _camp_party(to: Node) -> void:
 		var path: String = "．" + Data.CLASSES[x.cls].paths[x.path].name if x.path else ""
 		_label(t, "%s　%d 級%s" % [x.title, x.lvl, path], 19)
 		_label(t, "生命 %d　能量 %d　防禦 %d" % [x.max_hp, x.max_sp, x.ac], 14, Look.DIM)
+		_label(t, "武器 +%d　護甲 +%d" % [x.weapon_lv, x.armor_lv], 14, Look.DIM)
 		if run.points.get(x, 0) > 0:
-			_label(h, "可升級", 16, Look.GREEN).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			_label(h, "%d 點" % run.points[x], 16, Look.GREEN).size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var u := chosen
 	var a := _panel(left)
 	a.get_parent().size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var list := _scroll(a)
 	_label(list, "命中 %+d　傷害 %+d　豁免 %+d　移動 %d　先攻 %+d" % [u.hit, u.dmg, u.save, u.speed, u.init], 15)
-	_label(list, "武器 +%d　護甲 +%d%s" % [u.weapon_lv, u.armor_lv, "　吸血 %d" % u.leech if u.leech else ""], 15)
+	if u.leech:
+		_label(list, "吸血 %d" % u.leech, 15)
 	var flow := HFlowContainer.new()
 	list.add_child(flow)
 	for k in u.arts():
 		var t := Tile.make(Data.resolve(u, Data.SKILLS[k], k), 48)
+		t.holes = Gems.slots(u, k)
 		t.tooltip_text = "%s\n%s\n%s%s" % [t.skill.name, Look.cost_text(t.skill), t.skill.desc, "\n★ 精通：" + t.skill.mastery if t.skill.has("mastery") else ""]
 		flow.add_child(t)
 	for k in u.traits():
 		_label(list, Data.perk_text(k), 14, Look.GOLD).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
-func _camp_upgrades(list: Node) -> void:
+## 天賦頁：左邊圓盤，右邊是滑過或選取的天賦說明
+func _camp_talents(to: Node) -> void:
 	var u := chosen
-	var free: bool = run.points.get(u, 0) > 0
-	_label(list, "替%s選一項升級" % u.title if free else "%s這次已經升級過了" % u.title, 17, Look.DIM)
-	var deep := {} # 技能 -> 可選的精通
-	for o in run.upgrades(u):
-		if o.kind == "mastery":
-			if not deep.has(o.skill):
-				deep[o.skill] = []
-			deep[o.skill].append(o)
-			continue
-		var tint: Color = {"path": Look.GOLD, "skill": Look.BLUE, "stat": Color("9a9088")}[o.kind]
-		_row(list, o.icon, tint, o.name, o.desc, "", _upgrade.bind(u, o.id), free)
-	if not deep.is_empty():
-		_label(list, "精通一招：每招選一條路線，只能選一次", 17, Look.GOLD)
-	for k in deep:
-		_master_row(list, u, k, deep[k], free)
+	var left: int = run.points.get(u, 0)
+	if node_at == "" or not Talents.disc(u.cls).has(node_at):
+		node_at = Talents.suggest(u)
+	var h := _hbox(to, 14)
+	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var disc := Disc.make(u, left, node_at, 560)
+	h.add_child(disc)
+	var side := _vbox(h, 10)
+	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var card := _panel(side)
+	card.get_parent().size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var show := func(id: String) -> void:
+		for c in card.get_children():
+			card.remove_child(c)
+			c.queue_free()
+		_talent_card(card, u, id)
+	show.call(node_at)
+	disc.looked.connect(show)
+	disc.picked.connect(func(id: String, twice: bool):
+		node_at = id
+		Sound.play("click")
+		if twice and run.can_take(u, id):
+			_take(u, id)
+		else:
+			show.call(id))
+	_button(side, "照推薦點完剩下的 %d 點" % left, func():
+		run.take_all(u)
+		Sound.play("level")
+		show_camp(), left > 0 and Talents.suggest(u) != "", 17)
+	_button(side, "全部重點（%d 金幣）" % Run.RESPEC_PRICE, func():
+		run.respec(u)
+		Sound.play("coin")
+		show_camp(), not u.talents.is_empty() and run.gold >= Run.RESPEC_PRICE, 17)
+	_wrap(side, "每次營地每人 %d 點。小圈加數值、中圈學招式與被動、大圈改變打法，最多 %d 個大圈。" % [Run.POINTS, Talents.BIG_MAX], 14, Look.DIM)
 
 
-## 一招一列，右邊並排幾條精通路線
-func _master_row(to: Node, u: Unit, id: String, ways: Array, free: bool) -> void:
+func _talent_card(to: Node, u: Unit, id: String) -> void:
+	if id == "":
+		_label(to, "全部的天賦都點完了", 18)
+		return
+	var n: Dictionary = Talents.disc(u.cls)[id]
+	var tint: Color = Disc.TINT[n.size]
+	var h := _hbox(to, 12)
+	_pic(h, Look.icon(n.icon), 48, tint)
+	var v := _vbox(h, 0)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wrap(v, Talents.title(u, n), 22, tint)
+	_label(v, "%s天賦．%s" % [Talents.SIZES[n.size], Data.CLASSES[u.cls].paths[n.path].name if n.path else "連接兩個流派"], 14, Look.DIM)
+	var text := Talents.text(u, n)
+	if text:
+		_wrap(to, text, 16)
+	_spring(to)
+	var why := Talents.blocked(u, id)
+	if why == "" and run.points.get(u, 0) < 1:
+		why = "沒有點數了，下次營地會再得到 %d 點" % Run.POINTS
+	if why:
+		_wrap(to, why, 16, Look.GREEN if u.talents.has(id) else Look.RED)
+	else:
+		_button(to, "點這個天賦", _take.bind(u, id), true, 20)
+
+
+func _take(u: Unit, id: String) -> void:
+	run.take(u, id)
+	Sound.play("level")
+	if run.points.get(u, 0) > 0:
+		node_at = Talents.suggest(u)
+	show_camp()
+
+
+# ---------- 寶石 ----------
+
+## 不在營地也能換寶石
+func show_gems() -> void:
+	if chosen == null or not is_instance_valid(chosen) or not run.party.has(chosen):
+		chosen = run.party[0]
+	run.store()
+	var v := _open_over("寶石", 1240)
+	var who := _hbox(v, 8)
+	for x in run.party:
+		var b := _button(who, x.title, func():
+			chosen = x
+			skill_at = ""
+			show_gems())
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if x == chosen:
+			b.add_theme_stylebox_override("normal", Look.picked())
+	var body := _vbox(v)
+	body.custom_minimum_size.y = 560
+	_bench(body, show_gems, false)
+	_button(v, "好了", func():
+		_close_over()
+		run.store()
+		show_contracts(), true, 21)
+
+
+## 寶石台：左邊是招式與插槽，右邊是袋子。shop 是營地才有的買、換、打孔
+func _bench(to: Node, redraw: Callable, shop: bool) -> void:
+	var u := chosen
+	var bar: Array = ["attack"] + u.skills
+	if not bar.has(skill_at):
+		skill_at = bar[1]
+	var h := _hbox(to, 14)
+	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var left := _vbox(h, 8)
+	left.custom_minimum_size.x = 500
+	var skills := _scroll(left)
+	for k in bar:
+		_socket_row(skills, u, k, redraw, shop)
+	var tools := _hbox(left, 8)
+	_button(tools, "自動裝填", func():
+		run.fill_gems(u)
+		redraw.call(), not run.gems.is_empty(), 16)
+	_button(tools, "全部取下", func():
+		for k in u.sockets.keys():
+			for id in u.sockets[k].duplicate():
+				run.unsocket(u, k, id)
+		redraw.call(), not u.sockets.is_empty(), 16)
+	var right := _vbox(h, 8)
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var title: String = "普通攻擊" if skill_at == "attack" else Data.SKILLS[skill_at].name
+	_label(right, "袋子裡的寶石：裝到「%s」" % title, 18, Look.GOLD)
+	var bag := _scroll(right)
+	if shop and run.gem_offers:
+		_label(bag, "寶石商人", 16, Look.DIM)
+		for id in run.gem_offers:
+			var x: Dictionary = Gems.GEMS[id]
+			_row(bag, x.icon, Gems.KINDS[x.kind].color, "%s（%s）" % [x.name, Gems.KINDS[x.kind].name], "%s\n%s" % [Gems.desc(id), Gems.where(id)],
+				str(Gems.price(id)), func():
+					run.buy_gem(id)
+					Sound.play("coin")
+					redraw.call(), run.gold >= Gems.price(id))
+		_label(bag, "袋子", 16, Look.DIM)
+	trade = trade.filter(func(id): return run.gems.count(id) >= trade.count(id))
+	var ids := []
+	for id in run.gems:
+		if not ids.has(id):
+			ids.append(id)
+	ids.sort_custom(func(a, b):
+		var fa := Gems.fits(a, u, skill_at)
+		var fb := Gems.fits(b, u, skill_at)
+		return fa if fa != fb else Gems.GEMS.keys().find(a) < Gems.GEMS.keys().find(b))
+	if ids.is_empty():
+		_wrap(bag, "袋子是空的。每打贏一場得到 1 顆，每名精英再多 1 顆；首領給三選一。", 16, Look.DIM)
+	for id in ids:
+		_gem_row(bag, u, id, redraw, shop)
+	if shop:
+		_button(right, "三換一（已挑 %d / 3）：交出去，換一次三選一" % trade.size(), func():
+			run.trade_gems(trade)
+			trade = []
+			Sound.play("coin")
+			redraw.call(), trade.size() == 3, 16)
+
+
+## 一招一列：圖示、名稱、插槽、打孔、往前移
+func _socket_row(to: Node, u: Unit, k: String, redraw: Callable, shop: bool) -> void:
+	var s := Data.resolve(u, Gems.raw(u, k), k)
+	var c := _card(to, s.name, func():
+		skill_at = k
+		redraw.call(), true, Data.ELEMS[s.elem].color.lightened(0.2), k == skill_at)
+	c[0].custom_minimum_size.y = 64
+	c[0].tooltip_text = "%s\n%s\n%s" % [Look.cost_text(s), s.desc, "標籤：" + "、".join(Gems.tags(Data.resolve(u, Gems.raw(u, k), k, true)))]
+	var h := _hbox(c[1], 8)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pic(h, Look.icon(s.icon), 34, Data.ELEMS[s.elem].color.lightened(0.35))
+	var v := _vbox(h, 0)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_label(v, s.name, 17)
+	_label(v, Look.cost_text(s), 13, Look.DIM)
+	var have: Array = u.sockets.get(k, [])
+	for i in Gems.slots(u, k):
+		var b := _button(h, "", func():
+			skill_at = k
+			if i < have.size():
+				run.unsocket(u, k, have[i])
+			redraw.call())
+		b.custom_minimum_size = Vector2(42, 42)
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		b.tooltip_text = "空插槽"
+		if i < have.size():
+			var x: Dictionary = Gems.GEMS[have[i]]
+			b.tooltip_text = "%s：%s\n按一下取下" % [x.name, Gems.desc(have[i])]
+			b.set_meta("label", x.name)
+			b.icon = Look.icon(x.icon)
+			b.expand_icon = true
+			for o in ["icon_normal_color", "icon_hover_color", "icon_pressed_color"]:
+				b.add_theme_color_override(o, Gems.KINDS[x.kind].color)
+	if shop and run.can_drill(u, k):
+		var b := _button(h, "打孔 %d" % Gems.HOLE_PRICE, func():
+			run.drill(u, k)
+			Sound.play("coin")
+			redraw.call(), run.gold >= Gems.HOLE_PRICE, 14)
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if k != "attack":
+		var b := _button(h, "▲", func():
+			var i := u.skills.find(k)
+			u.skills.remove_at(i)
+			u.skills.insert(i - 1, k)
+			redraw.call(), u.skills.find(k) > 0, 14)
+		b.tooltip_text = "往前移。技能列的順序也決定「雙招」會帶出哪一招"
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+
+func _gem_row(to: Node, u: Unit, id: String, redraw: Callable, shop: bool) -> void:
+	var x: Dictionary = Gems.GEMS[id]
+	var why := Gems.blocked(id, u, skill_at)
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", Look.box(Color(0.09, 0.075, 0.1, 0.92), 10, Look.GOLD.darkened(0.55), 7))
+	p.add_theme_stylebox_override("panel", Look.box(Color(0.09, 0.075, 0.1, 0.92), 8, Gems.KINDS[x.kind].color.darkened(0.5), 7))
 	to.add_child(p)
 	var h := _hbox(p, 10)
-	_pic(h, Look.icon(Data.SKILLS[id].icon), 32, Data.ELEMS[Data.SKILLS[id].get("elem", "phys")].color.lightened(0.3))
-	var v := _vbox(h, 6)
+	_pic(h, Look.icon(x.icon), 34, Gems.KINDS[x.kind].color)
+	var v := _vbox(h, 0)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_label(v, Data.SKILLS[id].name, 18)
-	var flow := HFlowContainer.new()
-	flow.add_theme_constant_override("h_separation", 6)
-	flow.add_theme_constant_override("v_separation", 6)
-	v.add_child(flow)
-	for o in ways:
-		_button(flow, o.desc, _upgrade.bind(u, o.id), free, 15)
+	var n := run.gems.count(id)
+	_label(v, "%s%s　%s" % [x.name, " ×%d" % n if n > 1 else "", Gems.KINDS[x.kind].name], 17, Gems.KINDS[x.kind].color)
+	_wrap(v, Gems.desc(id), 14)
+	_wrap(v, Gems.where(id), 13, Look.DIM)
+	var act := _vbox(h, 4)
+	act.alignment = BoxContainer.ALIGNMENT_CENTER
+	_button(act, "裝上" if why == "" else why, func():
+		run.socket(u, skill_at, id)
+		Sound.play("level")
+		redraw.call(), why == "", 15)
+	if shop:
+		var picked_n := trade.count(id)
+		_button(act, "拿去換%s" % (" ×%d" % picked_n if picked_n else ""), func():
+			if trade.size() < 3 and trade.count(id) < run.gems.count(id):
+				trade.append(id)
+			else:
+				trade.erase(id)
+			redraw.call(), true, 13)
+
+
+## 首領或三換一：三選一
+func _offer_gems() -> void:
+	var v := _open_over("選一顆寶石", 720)
+	for id in run.gem_picks:
+		var x: Dictionary = Gems.GEMS[id]
+		_row(v, x.icon, Gems.KINDS[x.kind].color, "%s（%s）" % [x.name, Gems.KINDS[x.kind].name], "%s\n%s" % [Gems.desc(id), Gems.where(id)], "", func():
+			run.pick_gem(id)
+			Sound.play("level")
+			_close_over()
+			show_camp())
+
+
+## 剛拿到的寶石，一排圖示
+func _new_gems(to: Node) -> void:
+	var h := _hbox(to, 10)
+	_label(h, "得到寶石", 17, Color("9fe0ff")).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for id in run.new_gems:
+		var x: Dictionary = Gems.GEMS[id]
+		_pic(h, Look.icon(x.icon), 26, Gems.KINDS[x.kind].color)
+		var l := _label(h, x.name, 17, Gems.KINDS[x.kind].color)
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		l.tooltip_text = Gems.desc(id)
 
 
 func _camp_shop(list: Node) -> void:
@@ -1258,31 +1674,23 @@ func _camp_shop(list: Node) -> void:
 
 
 func _camp_items(list: Node) -> void:
-	_label(list, "全隊共用，戰鬥中誰都能拿來用", 17, Look.DIM)
-	for k in Data.ITEMS:
+	_label(list, "全隊共用，都只花附贈動作。每種最多帶 %d 份" % Run.ITEM_MAX, 17, Look.DIM)
+	for k in Data.ITEMS.keys().filter(func(x): return Settings.open(Data.ITEMS[x]) or run.items[x] > 0):
 		var t: Dictionary = Data.ITEMS[k]
-		_row(list, t.icon, Data.ELEMS[t.get("elem", "phys")].color, "%s　持有 %d" % [t.name, run.items[k]], t.desc, str(t.price), _buy.bind(run.buy_item.bind(k)), run.gold >= t.price)
+		_row(list, t.icon, Data.ELEMS[t.get("elem", "phys")].color, "%s　%d / %d" % [t.name, run.items[k], Run.ITEM_MAX], t.desc, str(t.price), _buy.bind(run.buy_item.bind(k)), run.gold >= t.price and run.items[k] < Run.ITEM_MAX)
 
 
 func _choose(u: Unit) -> void:
 	chosen = u
 	_scrolled = 0
+	node_at = ""
+	skill_at = ""
 	show_camp()
 
 
 func _tab(k: String) -> void:
 	tab = k
 	_scrolled = 0
-	show_camp()
-
-
-func _upgrade(u: Unit, id: String) -> void:
-	run.upgrade(u, id)
-	Sound.play("level")
-	for x in run.party: # 自動跳到下一個還沒升級的人
-		if run.points.get(x, 0) > 0:
-			chosen = x
-			break
 	show_camp()
 
 
@@ -1294,9 +1702,10 @@ func _buy(action: Callable) -> void:
 
 # ---------- 結束 ----------
 
-func show_end() -> void:
+## glory：拿到冠軍後自己選擇退場
+func show_end(glory := false) -> void:
 	var fresh := Settings.record(run.difficulty, run.round_no)
-	_set_scene("fallen")
+	_set_scene("camp" if glory else "fallen")
 	Sound.tune("music_title")
 	var v := _vbox(_page(0.12, "end"), 10)
 	var shade := TextureRect.new() # 標題後面壓暗
@@ -1311,8 +1720,8 @@ func show_end() -> void:
 	shade.anchor_bottom = 0.3
 	ui.add_child(shade)
 	ui.move_child(shade, 1)
-	_heading(v, "全隊倒下", 72, Look.RED).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_label(v, "你們撐過了 %d 場．難度：%s%s" % [run.round_no, Data.DIFFICULTY[run.difficulty].name, "　新紀錄！" if fresh else ""], 24,
+	_heading(v, "光榮退場" if glory else "全隊倒下", 72, Look.GOLD if glory else Look.RED).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label(v, "%s撐過了 %d 場．難度：%s%s" % ["冠軍隊伍" if run.crowned else "你們", run.round_no, Data.DIFFICULTY[run.difficulty].name, "　新紀錄！" if fresh else ""], 24,
 		Look.GOLD if fresh else Look.TEXT).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_spring(v)
 	var worth := func(u: Unit) -> int: return u.tally.dmg + u.tally.heal + u.tally.kills * 15
@@ -1402,10 +1811,14 @@ func show_unlocks(fresh := []) -> void:
 	var v := _open_over("解鎖目標" if fresh.is_empty() else "解鎖了新選項", 760)
 	if fresh.is_empty():
 		_label(v, "達成一次就永久開放，任何難度都算。只增加選項，不加永久數值。", 16, Look.DIM)
+	var list := v
+	if fresh.is_empty():
+		list = _scroll(v)
+		list.get_parent().get_parent().custom_minimum_size.y = 560
 	for id in (Data.UNLOCKS if fresh.is_empty() else fresh):
 		var x: Dictionary = Data.UNLOCKS[id]
 		var done := Settings.unlocked.has(id)
-		var h := _hbox(v, 14)
+		var h := _hbox(list, 14)
 		_pic(h, Look.icon(x.icon), 44, Look.GOLD if done else Look.DIM)
 		var t := _vbox(h, 2)
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1413,6 +1826,106 @@ func show_unlocks(fresh := []) -> void:
 		_label(t, "目標：" + x.goal, 16, Look.DIM if done else Look.TEXT)
 		_label(t, "開放：" + x.gift, 16, Look.TEXT if done else Look.DIM)
 	_button(v, "知道了", _close_over, true, 21)
+
+
+# ---------- 圖鑑 ----------
+
+const CODEX := {"foe": ["敵人", "skull"], "boss": ["首領", "horns"], "legend": ["傳奇裝備", "amulet"], "set": ["套裝", "plate"], "gem": ["寶石", "crown"]}
+var codex_tab := "foe"
+var codex_at := ""
+
+func show_codex() -> void:
+	var v := _open_over("圖鑑", 1240)
+	var ids := {
+		"foe": Data.ENEMIES.keys().filter(func(k): return not Data.ENEMIES[k].has("boss") and Data.ENEMIES[k].from < 99),
+		"boss": Data.PHASES.keys(),
+		"legend": Data.LEGENDS.keys().filter(func(k): return not Data.LEGENDS[k].has("set")),
+		"set": Data.LEGENDS.keys().filter(func(k): return Data.LEGENDS[k].has("set")),
+		"gem": Gems.GEMS.keys()}
+	var known := func(k: String) -> bool: return Settings.kills.has(k) or Settings.found.has(k)
+	var tabs := _hbox(v, 8)
+	for k in CODEX:
+		var b := _button(tabs, "%s　%d / %d" % [CODEX[k][0], ids[k].filter(known).size(), ids[k].size()], func():
+			codex_tab = k
+			codex_at = ""
+			show_codex(), true, 17)
+		b.icon = Look.icon(CODEX[k][1])
+		b.add_theme_constant_override("icon_max_width", 22)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 44
+		if k == codex_tab:
+			b.add_theme_stylebox_override("normal", Look.picked())
+	var body := _hbox(v, 16)
+	body.custom_minimum_size.y = 560
+	var shelf := _scroll(body)
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 8)
+	flow.add_theme_constant_override("v_separation", 8)
+	shelf.add_child(flow)
+	var side := _panel(body, 430)
+	var show := func(k: String) -> void:
+		for c in side.get_children():
+			side.remove_child(c)
+			c.queue_free()
+		_codex_page(side, k, known.call(k))
+	var beasts := codex_tab in ["foe", "boss"]
+	for k in ids[codex_tab]:
+		var seen: bool = known.call(k)
+		var tint: Color = Look.GOLD if beasts else Gems.KINDS[Gems.GEMS[k].kind].color if codex_tab == "gem" else Data.RARES[3].color
+		var c := _card(flow, k, func():
+			codex_at = k
+			show.call(k), true, tint)
+		c[0].custom_minimum_size = Vector2(118, 118) if beasts else Vector2(66, 66)
+		c[0].mouse_entered.connect(show.bind(k))
+		var pic: Texture2D = Look.face_of(k, self) if beasts else Look.icon(Gems.GEMS[k].icon) if codex_tab == "gem" else Look.icon(Data.gear_icon(_sample(k)))
+		_pic(c[1], pic, 96 if beasts else 42, (Color.WHITE if beasts else tint) if seen else Color(0, 0, 0, 0.75))
+	show.call(codex_at if codex_at else ids[codex_tab][0])
+	_button(v, "關閉", _close_over, true, 21)
+
+
+func _sample(id: String) -> Dictionary:
+	var l: Dictionary = Data.LEGENDS[id]
+	return {"slot": l.slot, "rare": 3, "mods": l.get("mods", {}), "perk": l.get("perk", ""), "legend": id, "cls": l.get("cls", "")}
+
+
+func _codex_page(to: Node, id: String, seen: bool) -> void:
+	if not seen:
+		_heading(to, "？？？", 30, Look.DIM)
+		var how := "還沒打贏過。"
+		if Gems.GEMS.has(id):
+			how = "還沒拿到過。分類：" + Gems.KINDS[Gems.GEMS[id].kind].name
+		elif Data.LEGENDS.has(id):
+			var l: Dictionary = Data.LEGENDS[id]
+			how = "還沒拿到過。部位：%s%s" % [Data.SLOTS[l.slot].name, "．%s專用" % Data.CLASSES[l.cls].name if l.has("cls") else ""]
+		elif Data.ENEMIES[id].from < 99:
+			how += "最早在第 %d 場出現。" % Data.ENEMIES[id].from
+		_wrap(to, how, 17, Look.DIM)
+		return
+	if Data.ENEMIES.has(id):
+		var u := Unit.make(id, Data.ENEMIES[id], 1)
+		_pic(to, Look.face_of(id, self), 150).size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_label(to, "打贏過 %d 名．以下是第 1 級的數值" % Settings.kills[id], 15, Look.DIM)
+		var list := _scroll(to)
+		_rich(list, Look.unit_text(u), 16)
+		if Data.PHASES.has(id):
+			_rich(list, "[color=#ff8a5a]半血絕招．%s[/color]：%s。" % [Data.PHASES[id].name, Data.PHASES[id].desc], 16)
+		var ranks: Dictionary = Data.RANKS.get(id, {})
+		if ranks:
+			_rich(list, "[color=#d8b25c]升級後學會[/color]：" + "、".join(ranks.keys().map(func(n): return "%d 級%s" % [n, (Data.PERKS.get(ranks[n], Data.SKILLS.get(ranks[n]))).name])), 16)
+		u.free()
+		return
+	if Gems.GEMS.has(id):
+		var x: Dictionary = Gems.GEMS[id]
+		_pic(to, Look.icon(x.icon), 84, Gems.KINDS[x.kind].color)
+		_heading(to, x.name, 30, Gems.KINDS[x.kind].color)
+		_label(to, Gems.KINDS[x.kind].name, 16, Look.DIM)
+		_wrap(to, Gems.desc(id), 18)
+		_wrap(to, Gems.where(id), 16, Look.DIM)
+		return
+	var g := _sample(id)
+	_pic(to, Look.icon(Data.gear_icon(g)), 84, Data.RARES[3].color)
+	_heading(to, Data.gear_name(g), 30, Data.RARES[3].color)
+	_wrap(to, _gear_tip(g).split("\n", true, 1)[-1], 18)
 
 
 func show_settings() -> void:
@@ -1454,7 +1967,7 @@ func _choice(to: Node, title: String, names: Array, now: int, action: Callable) 
 			b.add_theme_stylebox_override("normal", Look.picked())
 
 
-const HELP := {"turn": ["回合", "hourglass"], "hit": ["命中", "target"], "place": ["站位", "boot"], "gear": ["裝備", "plate"], "ground": ["地面", "flames"], "status": ["狀態", "venom"], "tactic": ["戰術", "banner"], "feat": ["打賞", "coin"]}
+const HELP := {"turn": ["回合", "hourglass"], "hit": ["命中", "target"], "place": ["站位", "boot"], "grow": ["天賦寶石", "crown"], "gear": ["裝備", "plate"], "ground": ["地面", "flames"], "status": ["狀態", "venom"], "tactic": ["戰術", "banner"], "feat": ["打賞", "coin"]}
 var help_tab := "turn"
 
 
@@ -1480,6 +1993,15 @@ func show_help() -> void:
 	var green := Color("6fe07a")
 	var orange := Color("ffa640")
 	match help_tab:
+		"grow":
+			_lead(body, "天賦決定你會什麼招，寶石決定那些招怎麼運作。兩者都能隨時改變主意。")
+			body.add_child(grid)
+			_tip(grid, "star", Look.GOLD, "天賦盤", "每次營地每人 %d 點，從中間往外點。四條支線是四個流派，可以混搭。" % Run.POINTS)
+			_tip(grid, "crown", Color("9fe0ff"), "輔助寶石", "塞進技能的插槽。取下免費，不會壞，每場之間都能換。")
+			_tip(grid, "hourglass", Look.BLUE, "冷卻", "技能格中間的數字是還要等幾個自己的回合。只有寶石會帶來冷卻。")
+			_tip(grid, "hammer", orange, "插槽", "每招一開始 1 個。花 %d 金幣打孔多 1 個，點到流派大圈再多 1 個。" % Gems.HOLE_PRICE)
+			_tip(grid, "fist", green, "威力", "各顆寶石的威力加減先相加再計算，最低剩三成。")
+			_tip(grid, "boot", Color("ffd24a"), "場上的寶石", "有些挑戰場上會有發光的寶石，走過去就能撿走。")
 		"turn":
 			_lead(body, "擊倒所有敵人就獲勝，全隊倒下就結束。每打贏三場進一次營地，第三場一定是首領。")
 			body.add_child(grid)
@@ -1488,7 +2010,7 @@ func show_help() -> void:
 			_tip(grid, "ether", Look.BLUE, "能量", "強力技能要花能量，只有營地會回滿。")
 			_tip(grid, "boot", Look.GOLD, "移動", "金色條是剩下的距離，可以分段走。")
 			_tip(grid, "heart", Color("ff8a8a"), "救起隊友", "隊友倒下後，治療或藥水都能讓他再站起來。")
-			_tip(grid, "crown", Look.GOLD, "首領", "半血後狂暴，並爆發一次絕招。打贏可以選一個全隊祝福。")
+			_tip(grid, "crown", Look.GOLD, "首領與冠軍", "首領半血後狂暴並放一次絕招。打贏選一個祝福。第 %d 場是冠軍戰，贏了可以退場或繼續。" % Run.TITLE_ROUND)
 			_keys(body)
 		"hit":
 			_lead(body, "擲 1 到 20 再加上命中，大於等於對方防禦就打中。例如命中 +5 打防禦 14，擲 9 以上才中：")
@@ -1504,7 +2026,7 @@ func show_help() -> void:
 			_tip(grid, "lift", green, "搶高台", "從高處打低處命中 +2，從低處打高處命中 -2。")
 			_tip(grid, "shield", Look.BLUE, "找掩護", "中間隔著矮牆，遠程攻擊命中 -2。柱子會完全擋住視線。")
 			_tip(grid, "back", orange, "別隨便走開", "從敵人身邊離開會挨一次藉機攻擊，用「撤離」可以避免。")
-			_tip(grid, "push", orange, "推下去", "把敵人推下高台會摔傷並倒地，也能推進火裡或毒霧裡。")
+			_tip(grid, "push", orange, "推下去", "把敵人推下高台會摔傷並倒地，也能推進火裡、毒霧裡或雷印上。")
 			_tip(grid, "bomb", Color("ff8a6a"), "火藥桶", "被打破就爆炸，敵我都會受傷。引敵人過去，自己離遠一點。")
 			_tip(grid, "fire", Color("ff8a6a"), "地面會連鎖", "油漬和毒霧碰到火都會燒起來。")
 			_tip(grid, "banner", Color("ffb347"), "先打指揮官", "聰明的敵人會下令圍攻。打倒或打暈頭上有旗子的，命令就失效。最後一個倒下時，憑本能的會潰逃或發狂。")
@@ -1516,8 +2038,8 @@ func show_help() -> void:
 			_tip(grid, "belt", Data.RARES[1].color, "魔法", "兩條數值詞條。")
 			_tip(grid, "helm", Data.RARES[2].color, "稀有", "兩條數值，再加一條特效，例如命中時點燃。")
 			_tip(grid, "amulet", Data.RARES[3].color, "傳奇", "只有一條隨機數值，但帶著改變打法的效果或技能，不一定比稀有強。")
-			_tip(grid, "star", Look.GOLD, "流派核心", "有些傳奇裝限定職業，配合特定流派最能發揮。")
-			_tip(grid, "coin", Look.GOLD, "首領戰與精英賽", "會多掉一件；首領戰至少有一件稀有以上。")
+			_tip(grid, "star", Look.GOLD, "流派核心與套裝", "核心裝配合特定流派最強。套裝穿兩件給數值，三件給特效。")
+			_tip(grid, "moon", Color("c77adf"), "詛咒裝", "數值都是目前最高級，但帶一個缺點，而且不能改裝。")
 			_tip(grid, "hammer", orange, "鐵匠改裝", "營地商店裡可以重骰一條詞條，或把一條升一級。每件只能選定一條來改，越改越貴。")
 			_tip(grid, "sword", Color("8df0a0"), "詞條級別", "T1 最強，數字越大越弱。打得越後面，越可能出高級詞條；T1 要打贏 %d 場後才會出現。" % Data.T1_ROUND)
 		"ground":
@@ -1548,6 +2070,8 @@ func show_help() -> void:
 				var x: Dictionary = Data.TACTICS[k]
 				_tip(grid, x.icon, Color("ffb347"), "%s：%s" % [x.name, x.desc.trim_suffix("。")], x.tip)
 			_tip(grid, "eye", Look.BLUE, "指揮官會看你的打法", "常用範圍技，他會叫人散開；有人快倒了，他會叫全部壓上。")
+			_tip(grid, "horns", Color("ff8a6a"), "敵人會升級", "每三場升一級，2 級和 4 級各學一招或一個被動。")
+			_tip(grid, "star", Look.GOLD, "精英詞綴", "星號旁的數字是詞綴數，越後面越多。游標移過去看每個的效果，再決定先打誰。")
 		"feat":
 			_lead(body, "打得精彩，觀眾會多給獎金。每種每場算一次，可以一起拿。")
 			body.add_child(grid)

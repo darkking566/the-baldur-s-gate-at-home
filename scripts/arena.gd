@@ -394,11 +394,13 @@ float fbm(vec2 p) { return noise(p) * 0.5 + noise(p * 2.1 + 3.7) * 0.27 + noise(
 """
 
 const COVER_CODE := """
-uniform int style = 0; // 0 沙場 1 月下 2 熔岩 3 霜雪 4 墓窖
+uniform int style = 0; // 0 沙場 1 月下 2 熔岩 3 霜雪 4 墓窖 5 遺跡 6 崖頂
 // 朝上的面積雪、長苔或蒙灰
 vec3 cover(vec3 c, float up, float n) {
 	float k = smoothstep(0.55, 0.85, up * (0.35 + n * 1.1));
 	if (style == 3) return mix(c, vec3(0.47, 0.55, 0.66) * (0.85 + n * 0.3), k * 0.9);
+	if (style == 5) return mix(c, vec3(0.10, 0.165, 0.045) * (0.6 + n * 0.8), smoothstep(0.5, 0.78, up * 0.3 + n * 0.78) * 0.85);
+	if (style == 6) return c * mix(1.0, 0.7, k);
 	if (style == 4) return mix(c, vec3(0.13, 0.22, 0.09) * (0.7 + n * 0.6), smoothstep(0.55, 0.82, up * 0.35 + n * 0.7) * 0.75);
 	if (style == 2) return mix(c, c * 0.45, k * 0.6);
 	return c;
@@ -431,7 +433,7 @@ void fragment() {
 	float rough = 0.95;
 	float relief = 0.0;
 	vec3 glow = vec3(0.0);
-	if (style == 1 || style == 4) { // 石板地
+	if (style == 1 || style == 4 || style == 6) { // 石板地
 		vec2 q = w.xz / 1.5; q.x += mod(floor(q.y), 2.0) * 0.5;
 		vec2 f = fract(q); vec2 e = min(f, 1.0 - f);
 		float tone = hash(floor(q) + 40.0);
@@ -444,6 +446,18 @@ void fragment() {
 			c = mix(c, vec3(0.10, 0.17, 0.07) * (0.6 + fine), smoothstep(0.5, 0.75, n * 0.7 + (1.0 - gap) * 0.35 + smoothstep(half_size - 5.0, half_size, r) * 0.25) * 0.7);
 			glow = vec3(0.10, 0.75, 0.42) * clamp(inlay, 0.0, 1.0) * 0.35 * (0.75 + 0.25 * sin(TIME * 0.9 + w.x));
 		}
+		if (style == 6) { // 崖頂：積著雨水的石板，圖騰紋透出微光
+			float wet = smoothstep(0.5, 0.36, n + (fine - 0.5) * 0.15);
+			c = mix(c, c * 0.45, wet);
+			rough = mix(rough, 0.12, wet);
+			glow = vec3(0.32, 0.42, 1.0) * clamp(inlay, 0.0, 1.0) * 0.4 * (0.6 + 0.4 * sin(TIME * 2.3 + r * 2.0));
+		}
+	} else if (style == 5) { // 遺跡：碎石徑之間長滿青苔與落葉
+		float moss = smoothstep(0.38, 0.62, n + (fine - 0.5) * 0.25);
+		c = mix(c, vec3(0.095, 0.15, 0.045) * (0.55 + fine * 0.9), moss * 0.85);
+		float leaf = step(0.86, hash(floor(w.xz * 5.0))) * smoothstep(0.5, 0.62, fine);
+		c = mix(c, vec3(0.38, 0.25, 0.07), leaf * 0.7);
+		relief = moss * 0.03;
 	} else if (style == 2) { // 焦岩：裂縫只在外圈透出火光，免得被當成會燙傷的地面
 		float ridge = 1.0 - abs(fbm(w.xz * 0.75 + 5.0) * 2.0 - 1.0);
 		float crack = smoothstep(0.93, 0.99, ridge + (fine - 0.5) * 0.05);
@@ -687,6 +701,8 @@ func _dressing() -> void:
 		[["obsid1", "obsid2"], ["obsid1", "obsid2"], Color(0.6, 0.6, 0.6), 4.5],
 		[["ice1", "ice2"], ["tree1", "tree2"], Color(0.6, 0.6, 0.6), 1.5],
 		[["tomb1", "candle", "tomb2", "tomb3", "candle"], ["dead1", "dead2"], Color("64706a"), 1.3],
+		[["jar", "tomb3", "fern1", "lamp", "fern2"], ["palm", "tree1", "palm"], Color(0.5, 0.62, 0.45), 1.35],
+		[["spire1", "relic2", "spire2"], ["spire1", "spire2"], Color("6a7088"), 3.2],
 	][theme.get("style", 0)]
 	for i in 20:
 		var a := TAU * (i + 1.0) / 20 + rng.randf_range(-0.06, 0.06)

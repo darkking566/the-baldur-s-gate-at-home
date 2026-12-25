@@ -135,7 +135,14 @@ func _update_aim() -> void:
 		if good and (a.s.has("allies") or a.s.has("heal")):
 			c = Color("7fe6a0")
 		var from: Vector3 = a.path[-1] if a.path.size() > 0 else u.position
-		if a.s.has("line"):
+		if a.s.has("cone"): # 扇形：畫外框
+			var dir: Vector3 = ((battle.line_end(a.s, from, a.p) - from) * Vector3(1, 0, 1)).normalized() * a.s.rng
+			var pts := PackedVector3Array([battle.arena.grounded(from)])
+			for i in 17:
+				pts.append(battle.arena.grounded(from + dir.rotated(Vector3.UP, lerpf(-a.s.cone, a.s.cone, i / 16.0))))
+			pts.append(pts[0])
+			_ribbon(pts, c, 0.09)
+		elif a.s.has("line"):
 			var end := battle.line_end(a.s, from, a.p)
 			_lane.visible = true
 			_lane.modulate = c
@@ -147,6 +154,8 @@ func _update_aim() -> void:
 			_area.modulate = c
 			_area.position = from if a.s.tgt == "self" else a.p
 			_area.size = Vector3(a.s.r * 2, 5, a.s.r * 2)
+			if a.s.g.has("ring"): # 內圈打不到
+				_circle(_area.position, a.s.r / 2, Color(1, 1, 1, 0.9), 0.06)
 			_sign.visible = true
 			_sign.modulate = c
 			_sign.position = _area.position

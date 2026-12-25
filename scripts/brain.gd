@@ -16,7 +16,7 @@ static func take_turn(b: Battle, u: Unit) -> void:
 			return
 		var best := _plan(b, u)
 		if best.is_empty():
-			if await _escape(b, u):
+			if await _escape(b, u) or await _hurry(b, u):
 				continue
 			break
 		if best.path.size() > 1:
@@ -29,7 +29,29 @@ static func take_turn(b: Battle, u: Unit) -> void:
 		await _advance(b, u)
 	else:
 		await _fall_back(b, u)
+	await _loot(b, u)
 	await _step_out(b, u)
+
+
+## 打不到人又走不到：用疾走類招式（御風步）拉近
+static func _hurry(b: Battle, u: Unit) -> bool:
+	var foes := b.foes_of(u).filter(func(x): return not x.has("hidden"))
+	if foes.is_empty() or u.action < 1 or u.atk[2] > 3 or foes.any(func(x): return Arena.flat(x.position, u.position) <= u.move + u.atk[2]):
+		return false
+	for s in b.ability_list(u):
+		if s.has("dash") and s.id != "dash" and b.afford(u, s) == "":
+			await b.use(u, s, u, u.position)
+			return true
+	return false
+
+
+## 剩下的移動夠走到、沿路不會挨打，就順手把地上的寶石撿起來
+static func _loot(b: Battle, u: Unit) -> void:
+	if u.team != 0 or b.gem_at.is_empty() or not u.alive() or u.move < 1 or b.winner() >= 0:
+		return
+	var path := _way(b, u, b.gem_at.pos)
+	if path.size() > 1 and b.provokers(u, path).is_empty():
+		await b.walk(u, path)
 
 
 ## 會指揮的敵人在自己回合開始時下命令；場上同時只有一個人指揮
@@ -159,6 +181,8 @@ static func _post(b: Battle, u: Unit) -> Vector3:
 
 ## 命令讓這個目標多值幾分。只是加分，不是強制：笨的加得少，順手有更好的還是會打別人
 static func _wanted(b: Battle, u: Unit, x: Unit) -> float:
+	if x.cls == "decoy":
+		return 6.0
 	if _tactic(b, u) == "hunt" and x.team == 0 and (x.atk[2] > 3 or x.skills.any(func(k): return Data.SKILLS[k].has("heal") and Data.SKILLS[k].tgt == "ally")):
 		return 8.0 # 獵殺後排時，指揮官也照這個打
 	var c := b.told()
@@ -208,7 +232,7 @@ static func _fall_back(b: Battle, u: Unit) -> void:
 
 ## 回合結束前離開火海或毒霧
 static func _step_out(b: Battle, u: Unit) -> void:
-	if not u.alive() or u.move < 1 or u.perk("flying") or not _bad_ground(b, u.position):
+	if not u.alive() or u.move < 1 or not _bad_ground(b, u.position) or (u.perk("flying") and not b.doomed(u.position)):
 		return
 	for p in _spots(b, u):
 		var path := _way(b, u, p)
@@ -218,7 +242,7 @@ static func _step_out(b: Battle, u: Unit) -> void:
 
 
 static func _bad_ground(b: Battle, p: Vector3) -> bool:
-	return b.surfaces_at(p).any(func(sf): return sf.id in ["fire", "poison"])
+	return b.doomed(p) or b.surfaces_at(p).any(func(sf): return sf.id in ["fire", "poison"])
 
 
 ## 這回合打不到人：往最近的敵人靠近，有命令就優先往目標去
@@ -446,8 +470,11 @@ static func _stand(b: Battle, u: Unit, best: Dictionary, spots := _spots(b, u)) 
 
 static func _value(b: Battle, u: Unit, s: Dictionary, t: Unit, p: Vector3, from: Vector3) -> float:
 	var foes := b.foes_of(u)
+	s = b.aimed(u, s, t, p, from)
 	var reach := func(d: float): return foes.any(func(x): return Arena.flat(x.position, from) <= d)
 	if s.has("surge"):
+		if t != u: # 傳令：讓給還沒倒的隊友
+			return _might(t) * 0.8 if t.alive() and not t.debt.has("action") else 0.0
 		return 9.0 if u.action == 0 and reach.call(u.atk[2]) else 0.0
 	if s.has("summon"):
 		if u.wits > 1: # 召來的人大約能打兩回合，還會替人挨打
@@ -475,10 +502,12 @@ static func _value(b: Battle, u: Unit, s: Dictionary, t: Unit, p: Vector3, from:
 		if s.kind == "hit":
 			chance = b.odds(u, s, x, from).p
 		elif s.kind == "save":
-			chance = b.save_odds(u, x)
+			chance = b.save_odds(u, x, s)
 		var worth := 0.0
 		if s.n > 0:
 			var full: float = b.expected(u, s, x, from)
+			if s.g.has("graze"):
+				chance += (1 - chance) * 0.4
 			worth = minf(full, x.hp + x.temp) * (chance if s.kind != "save" else (1 + chance) / 2)
 			if full >= x.hp:
 				worth += (_might(x) if u.wits > 1 else 6.0) * chance
@@ -491,6 +520,9 @@ static func _value(b: Battle, u: Unit, s: Dictionary, t: Unit, p: Vector3, from:
 				worth += 4.0 # 踩在油上，一點就著
 		if s.has("fx") and not x.has(s.fx[0]) and near and not b.immune(x, s.fx[0]):
 			worth += (_state(b, u, x, s) if u.wits > 1 else s.ai) * chance
+		for one in s.get("add", []):
+			if u.wits > 1 and not x.has(one[0]) and not b.immune(x, one[0]):
+				worth += _state(b, u, x, {"fx": one, "ai": 1.5}) * chance
 		if u.wits > 1 and s.has("surf") and s.surf[0] == "oil" and x.team != u.team and u.action > 0 \
 				and u.skills.has("torch") and not b.surfaces_at(x.position).any(func(sf): return sf.id == "oil"):
 			worth += 4.0 # 等一下就點火
@@ -503,6 +535,8 @@ static func _value(b: Battle, u: Unit, s: Dictionary, t: Unit, p: Vector3, from:
 		elif u.wits > 1 and s.push > 0 and x.team != u.team:
 			worth += _shove_value(b, u, x, from, s.push) * chance
 		v += worth if x.team != u.team or s.has("allies") or s.tgt in ["ally", "self"] else -worth * 1.5
+	if s.g and v > 0: # 會多放幾次的更值得；冷卻長的別浪費在小場面
+		v = v * Gems.casts(s) - s.cd * 0.5
 	return v
 
 
@@ -514,6 +548,8 @@ static func _shove_value(b: Battle, u: Unit, x: Unit, from: Vector3, dist: float
 	var land := b.arena.shove(x.position, dir.normalized(), dist, b.others(x))
 	if x.position.y - land.y > Battle.LEDGE:
 		return 10.0
+	if b.doomed(land) and not b.doomed(x.position):
+		return 7.0
 	if x.perk("flying"):
 		return 0.0
 	if u.wits > 1 and u.perk("crusher") and Arena.flat(land, x.position) < dist - 0.6:
