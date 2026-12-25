@@ -29,6 +29,7 @@ func _run() -> void:
 		leaders()
 		autoplay()
 		masteries()
+		sweep()
 		unlocks()
 		gear()
 		legends()
@@ -49,6 +50,7 @@ func _run() -> void:
 		print("%s：撐過 %s 場" % [t, got])
 	print("喝采 ", _feats)
 	print("目標 ", _goals)
+	print("輸出 ", _output)
 	print("自動檢查通過" if fails == 0 else "%d 項失敗" % fails)
 	quit(1 if fails else 0)
 
@@ -139,6 +141,10 @@ func rules() -> void:
 	r.recruit(["fighter"])
 	r.buy_weapon(r.party[0])
 	ok(r.gold == 10 and r.party[0].weapon_lv == 0, "錢不夠不能買")
+	r.gold = 999
+	for i in 5:
+		r.buy_item("ether")
+	ok(r.items.ether == Run.ITEM_MAX and r.gold == 999 - Run.ITEM_MAX * Data.ITEMS.ether.price, "道具帶滿就不能再買，也不扣錢")
 	r.dispose()
 
 
@@ -288,6 +294,8 @@ func deep_rules() -> void:
 
 var _feats := {} # 自動對戰裡各種精彩打法出現幾次
 var _goals := {} # 目標 -> 有幾輪達成
+var _output := {} # 職業／流派 -> [總傷害, 場數]
+
 
 func feats() -> void:
 	var run := Run.new()
@@ -654,6 +662,39 @@ func masteries() -> void:
 				ok(after != before and said != "" and after.sp >= 0, "精通有效果：%s %s" % [k, w])
 		u.free()
 	ok(var_to_str(Data.SKILLS) == raw, "精通不會改到技能原始資料")
+
+
+## 連擊會橫掃身邊的敵人，精通後不會反而變弱
+func sweep() -> void:
+	var run := Run.new()
+	run.recruit(["fighter", "ranger", "wizard", "cleric"])
+	var b := make_battle(5, run.party, 1, run.items, {"mod": "none", "theme": "sand", "foes": ["orc", "orc", "orc"]})
+	var u := run.party[0]
+	var foes := b.units.filter(func(x): return x.team == 1)
+	u.hit = 99
+	u.dmg = 8
+	u.position = Vector3.ZERO
+	for i in 3:
+		foes[i].hp = 999
+		foes[i].position = Vector3([1.5, -1.5, 6.0][i], 0, 0)
+	run.party[1].position = Vector3(0, 0, 1.5)
+	var ally := run.party[1].hp
+	var s := Data.resolve(u, Data.SKILLS.double, "double")
+	while foes[0].hp == 999: # 擲出 1 必定落空，再揮一次
+		b._apply(u, s, foes[0], u.position)
+	var lost: int = 999 - foes[0].hp
+	ok(foes[1].hp == 999 - lost / 2, "橫掃造成一半傷害")
+	ok(foes[2].hp == 999 and run.party[1].hp == ally, "橫掃不會打到遠處和隊友")
+	u.lvl = 3
+	ok(s.hits == 2 and Data.resolve(u, Data.SKILLS.double, "double").hits == 3, "連擊三級時多揮一刀")
+	u.lvl = 1
+	var before := b.expected(u, s, foes[0], u.position)
+	u.mastery = {"double": "power"}
+	ok(b.expected(u, Data.resolve(u, Data.SKILLS.double, "double"), foes[0], u.position) > before * 1.4, "精通連擊多一下是真的變強")
+	for x in run.party:
+		b.remove_child(x)
+	b.free()
+	run.dispose()
 
 
 ## 局外解鎖：條件、內容開關、保存、另一套起手
@@ -1155,6 +1196,7 @@ func play(team: Array, id: int) -> int:
 	Settings.unlocked = Data.UNLOCKS.keys() if open else []
 	run.recruit(team, [true, true, true, true] if open == "alt" else [])
 	var met := {}
+	var spent := {}
 	while run.round_no < 40:
 		if run.contracts.is_empty():
 			run.make_contracts()
@@ -1165,6 +1207,11 @@ func play(team: Array, id: int) -> int:
 		var win := b.winner() == 0
 		var feats := b.feats
 		for u in run.party:
+			var k: String = u.cls + ("/" + u.path if u.path else "")
+			var sum: Array = _output.get_or_add(k, [0, 0]) # 傷害、場數：看哪個職業太弱或太強
+			sum[0] += u.tally.dmg - spent.get(u, 0)
+			sum[1] += 1
+			spent[u] = u.tally.dmg
 			b.remove_child(u)
 		b.free()
 		if not win:
@@ -1204,8 +1251,9 @@ func play(team: Array, id: int) -> int:
 					jobs.sort_custom(func(a, b): return a[0] < b[0])
 					if jobs.is_empty() or not run.work(jobs[0][1], jobs[0][2], true):
 						break
-			while run.items.heal < 3 and run.gold >= 25:
-				run.buy_item("heal")
+			for k in (Data.ITEMS if OS.has_environment("ITEMS") else ["heal"]): # 量平衡用：ITEMS=1 先把每種道具補滿
+				for i in Run.ITEM_MAX:
+					run.buy_item(k)
 			for i in 8:
 				var u: Unit = run.party[run.rng.randi() % 4]
 				if i % 2 == 0:

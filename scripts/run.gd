@@ -6,6 +6,7 @@ const CAMP_EVERY := 3
 const PATH_LEVEL := 2
 const REROLL_PRICE := 20
 const SHOP_SIZE := 6
+const ITEM_MAX := 2 # 每種道具全隊最多帶幾份：少而強，不用囤
 const SAVE_VERSION := 1
 const HERO_FIELDS := ["title", "lvl", "max_hp", "max_sp", "ac", "hit", "dmg", "init", "save", "speed", "leech",
 	"skills", "weapon_lv", "armor_lv", "gear", "perks", "path", "tally", "mastery",
@@ -18,7 +19,7 @@ var rng := RandomNumberGenerator.new()
 var difficulty := "normal"
 var party: Array[Unit] = []
 var gold := 60
-var items := {"heal": 2, "ether": 0, "bomb": 1, "oil": 1, "haste": 0, "scroll": 0}
+var items := {"heal": 1, "ether": 0, "bomb": 1, "oil": 1, "haste": 0, "scroll": 0}
 var round_no := 0 # 已打贏的場數
 var offers: Array = [] # 本次營地販售的裝備
 var stash: Array = [] # 背包：還沒穿上的裝備
@@ -303,7 +304,7 @@ func buy_armor(u: Unit) -> void:
 
 
 func buy_item(id: String) -> void:
-	if pay(Data.ITEMS[id].price):
+	if items[id] < ITEM_MAX and pay(Data.ITEMS[id].price):
 		items[id] += 1
 
 
