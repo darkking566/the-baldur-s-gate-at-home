@@ -801,7 +801,7 @@ func _stash(to: Node, rows: int) -> void:
 	var list := _scroll(to)
 	var box: ScrollContainer = list.get_parent().get_parent()
 	box.size_flags_vertical = Control.SIZE_FILL
-	box.custom_minimum_size.y = mini(run.stash.size(), rows) * 84
+	box.custom_minimum_size.y = mini(run.stash.size(), rows) * 126
 	var loot := run.stash.duplicate()
 	loot.reverse() # 剛拿到的在最上面
 	for id in loot:
@@ -812,8 +812,9 @@ func _stash(to: Node, rows: int) -> void:
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_label(v, "戰利品：" + t.name, 18, Look.GOLD)
 		_label(v, Data.trinket_desc(id), 14, Look.DIM).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var give := _hbox(v, 6) # 放在說明下面；並排會把整頁撐得比螢幕寬
 		for u in run.party:
-			_button(h, "給" + u.title, _wear_or_swap.bind(u, id, _give.bind(u, id)), run.can_wear(u, id), 15)
+			_button(give, "給" + u.title, _wear_or_swap.bind(u, id, _give.bind(u, id)), run.can_wear(u, id), 15)
 
 
 ## 還有空位就直接戴；戴滿了先問要換下哪一件，再把答案交給 action
@@ -960,11 +961,13 @@ func show_camp() -> void:
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_spring(middle)
-	_stash(middle, 5)
+	_stash(middle, 2)
 	var right := _panel(cols, 560)
 	var tabs := _hbox(right, 8)
+	var can_forge := run.party.any(func(x): return run.gold >= mini(run.weapon_price(x), run.armor_price(x)))
 	for k in TABS:
-		var b := _button(tabs, TABS[k][0], _tab.bind(k))
+		var hint := "（可強化）" if k == "gear" and can_forge else "（用完了）" if k == "items" and run.items.values().max() == 0 else ""
+		var b := _button(tabs, TABS[k][0] + hint, _tab.bind(k))
 		b.icon = Look.icon(TABS[k][1])
 		b.expand_icon = true
 		b.add_theme_constant_override("icon_max_width", 22)
@@ -1001,6 +1004,7 @@ func _camp_party(to: Node) -> void:
 		var path: String = "．" + Data.CLASSES[x.cls].paths[x.path].name if x.path else ""
 		_label(t, "%s　%d 級%s" % [x.title, x.lvl, path], 19)
 		_label(t, "生命 %d　能量 %d　防禦 %d" % [x.max_hp, x.max_sp, x.ac], 14, Look.DIM)
+		_label(t, "武器 +%d　護甲 +%d" % [x.weapon_lv, x.armor_lv], 14, Look.DIM)
 		if run.points.get(x, 0) > 0:
 			_label(h, "可升級", 16, Look.GREEN).size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var u := chosen
@@ -1008,7 +1012,8 @@ func _camp_party(to: Node) -> void:
 	a.get_parent().size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var list := _scroll(a)
 	_label(list, "命中 %+d　傷害 %+d　豁免 %+d　移動 %d　先攻 %+d" % [u.hit, u.dmg, u.save, u.speed, u.init], 15)
-	_label(list, "武器 +%d　護甲 +%d%s" % [u.weapon_lv, u.armor_lv, "　吸血 %d" % u.leech if u.leech else ""], 15)
+	if u.leech:
+		_label(list, "吸血 %d" % u.leech, 15)
 	var flow := HFlowContainer.new()
 	list.add_child(flow)
 	for k in u.skills:
@@ -1074,10 +1079,10 @@ func _camp_gear(list: Node) -> void:
 
 
 func _camp_items(list: Node) -> void:
-	_label(list, "全隊共用，戰鬥中誰都能拿來用", 17, Look.DIM)
+	_label(list, "全隊共用，都只花附贈動作。每種最多帶 %d 份" % Run.ITEM_MAX, 17, Look.DIM)
 	for k in Data.ITEMS:
 		var t: Dictionary = Data.ITEMS[k]
-		_row(list, t.icon, Data.ELEMS[t.get("elem", "phys")].color, "%s　持有 %d" % [t.name, run.items[k]], t.desc, str(t.price), _buy.bind(run.buy_item.bind(k)), run.gold >= t.price)
+		_row(list, t.icon, Data.ELEMS[t.get("elem", "phys")].color, "%s　%d / %d" % [t.name, run.items[k], Run.ITEM_MAX], t.desc, str(t.price), _buy.bind(run.buy_item.bind(k)), run.gold >= t.price and run.items[k] < Run.ITEM_MAX)
 
 
 func _choose(u: Unit) -> void:
@@ -1096,7 +1101,9 @@ func _upgrade(u: Unit, id: String) -> void:
 	for x in run.party: # 自動跳到下一個還沒升級的人
 		if run.points.get(x, 0) > 0:
 			chosen = x
-			break
+			show_camp()
+			return
+	tab = "gear" # 都升級完了，接著看裝備
 	show_camp()
 
 

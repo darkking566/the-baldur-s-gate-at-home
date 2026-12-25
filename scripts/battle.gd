@@ -614,7 +614,7 @@ func _ally_beside(u: Unit, t: Unit) -> bool:
 ## 固定加成與額外骰：[骰數清單 [n,d], 固定值, 倍率]。實際傷害與畫面預估共用。
 func _damage_parts(u: Unit, s: Dictionary, x: Unit, from: Vector3) -> Dictionary:
 	var extra := []
-	var flat: float = u.dmg * s.get("flat", 0.4 if s.hits > 2 else 1.0)
+	var flat: float = u.dmg * s.get("flat", 0.4 if s.hits > 2 and not s.has("weapon") else 1.0) # 武器連打精通後多一下，不能反而變弱
 	var mult := 1.0
 	var armed: bool = s.has("weapon")
 	if s.kind == "hit" and x.has("mark"):
@@ -1015,6 +1015,8 @@ func _apply(u: Unit, s: Dictionary, x: Unit, origin: Vector3) -> void:
 			_arc(u, x)
 		if s.has("drain"):
 			mend(u, dealt / 2, u)
+		if s.has("sweep"):
+			_sweep(u, x, s, dealt / 2)
 		if s.has("weapon") and dealt > 0 and u.alive():
 			var back := u.leech + (2 if u.perk("flow") else 0)
 			if back > 0:
@@ -1038,6 +1040,14 @@ func _apply(u: Unit, s: Dictionary, x: Unit, origin: Vector3) -> void:
 		afflict(x, s.fx[0], s.fx[1], u)
 	if s.push != 0.0 and not immune(x, "push"):
 		_push(origin, x, s.push, u)
+
+
+## 連擊的橫掃：自己身邊、除了目標以外的敵人
+func _sweep(u: Unit, x: Unit, s: Dictionary, amount: int) -> void:
+	for y in foes_of(u).filter(func(z): return z != x and Arena.flat(z.position, u.position) <= s.sweep):
+		if fx:
+			fx.impact(y, s.elem, false)
+		hurt(y, amount, u, "橫掃", s.elem)
 
 
 ## 祝福「雷神之怒」：重擊的閃電跳向最近的另一個敵人

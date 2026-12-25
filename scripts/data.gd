@@ -62,7 +62,7 @@ const COMMON := {
 
 const SKILLS := {
 	# ---- 戰士 ----
-	"double": {"name": "連擊", "icon": "swords", "cost": "a", "sp": 1, "weapon": true, "hits": 2, "desc": "用武器連續攻擊同一目標兩次。"},
+	"double": {"name": "連擊", "icon": "swords", "cost": "a", "sp": 1, "weapon": true, "hits": 2, "grow": 3, "sweep": 2.6, "desc": "連續攻擊同一目標，每三級多揮一刀。每次命中都橫掃身邊其他敵人，造成一半傷害。"},
 	"wind": {"name": "回氣", "icon": "heart", "cost": "b", "sp": 1, "tgt": "self", "kind": "auto", "heal": true, "n": 2, "d": 8, "desc": "恢復自己的生命。"},
 	"surge": {"name": "動作激增", "icon": "surge", "cost": "", "sp": 2, "tgt": "self", "kind": "auto", "surge": true, "desc": "本回合立刻多一個動作。"},
 	"trip": {"name": "絆摔", "icon": "down", "cost": "a", "sp": 1, "weapon": true, "fx": ["prone", 1], "ai": 3.0, "desc": "武器攻擊，命中後使目標倒地。"},
@@ -112,7 +112,7 @@ const SKILLS := {
 	"bless": {"name": "祝福術", "icon": "bless", "cost": "a", "sp": 1, "tgt": "self", "r": 6.0, "kind": "auto", "allies": true, "fx": ["bless", 3], "elem": "holy", "ai": 2.0, "desc": "周圍隊友 3 回合內命中與豁免 +2。"},
 	"guard": {"name": "信仰護盾", "icon": "shield", "cost": "b", "sp": 1, "tgt": "ally", "rng": 12.0, "kind": "auto", "fx": ["guard", 3], "elem": "holy", "ai": 3.0, "desc": "目標 3 回合內防禦 +3。"},
 	"sanctum": {"name": "聖域", "icon": "dome", "cost": "a", "sp": 2, "tgt": "ground", "rng": 10.0, "r": 3.5, "kind": "auto", "allies": true, "heal": true, "n": 2, "d": 8, "elem": "holy", "surf": ["holy", 3], "desc": "治療範圍內隊友，並留下持續治療的聖域。"},
-	"dawn": {"name": "破曉之光", "icon": "sun", "cost": "a", "sp": 2, "tgt": "ground", "rng": 15.0, "line": 1.4, "kind": "save", "n": 4, "d": 8, "foes": true, "elem": "holy", "desc": "貫穿直線的光束，只傷害敵人。"},
+	"dawn": {"name": "破曉之光", "icon": "sun", "cost": "a", "sp": 2, "tgt": "ground", "rng": 15.0, "line": 1.4, "kind": "save", "n": 3, "d": 8, "foes": true, "elem": "holy", "desc": "貫穿直線的光束，只傷害敵人。"},
 	"smite": {"name": "神聖懲擊", "icon": "smite", "cost": "a", "sp": 1, "weapon": true, "xn": 1, "elem": "holy", "fx": ["stun", 1], "ai": 4.0, "desc": "武器攻擊，命中後使目標暈眩一回合。"},
 	"crusade": {"name": "聖戰號令", "icon": "banner", "cost": "b", "sp": 2, "tgt": "ally", "rng": 10.0, "kind": "auto", "fx": ["haste", 2], "elem": "holy", "ai": 7.0, "desc": "一名隊友 2 回合內每回合多一個動作。"},
 	# ---- 邪術師 ----
@@ -324,12 +324,12 @@ const AFFIXES := {
 }
 
 const ITEMS := {
-	"heal": {"name": "治療藥水", "icon": "potion", "price": 25, "cost": "b", "rng": 2.5, "tgt": "ally", "kind": "auto", "heal": true, "n": 3, "d": 6, "elem": "holy", "desc": "恢復自己或身旁隊友的生命，也能救起倒下的人。"},
-	"ether": {"name": "能量藥水", "icon": "ether", "price": 35, "cost": "b", "tgt": "self", "kind": "auto", "gain": 2, "elem": "cold", "desc": "恢復自己 2 點能量。"},
-	"bomb": {"name": "火焰瓶", "icon": "bomb", "price": 30, "cost": "a", "rng": 12.0, "tgt": "ground", "r": 2.5, "kind": "save", "n": 3, "d": 6, "elem": "fire", "surf": ["fire", 2], "desc": "爆炸並留下火焰，敵我都會受傷。"},
-	"oil": {"name": "油罐", "icon": "jug", "price": 15, "cost": "b", "rng": 12.0, "tgt": "ground", "r": 3.0, "kind": "auto", "foes": true, "fx": ["slow", 1], "surf": ["oil", 4], "ai": 1.0, "desc": "潑出油漬，使敵人緩速。碰到火會整片燒起來。"},
-	"haste": {"name": "加速藥水", "icon": "hourglass", "price": 50, "cost": "b", "rng": 2.5, "tgt": "ally", "kind": "auto", "fx": ["haste", 2], "elem": "bolt", "ai": 5.0, "desc": "2 回合內每回合多一個動作。"},
-	"scroll": {"name": "護盾卷軸", "icon": "scroll", "price": 40, "cost": "b", "tgt": "self", "r": 6.0, "kind": "auto", "allies": true, "temp": 10, "elem": "holy", "ai": 2.0, "desc": "周圍所有隊友獲得護盾值。"},
+	"heal": {"name": "治療藥水", "icon": "potion", "price": 50, "cost": "b", "rng": 10.0, "tgt": "ally", "kind": "auto", "heal": true, "n": 6, "d": 6, "elem": "holy", "desc": "大量恢復生命，可以丟給遠處的隊友，也能救起倒下的人。"},
+	"ether": {"name": "能量藥水", "icon": "ether", "price": 50, "cost": "b", "tgt": "self", "kind": "auto", "gain": 4, "elem": "cold", "desc": "恢復自己 4 點能量。"},
+	"bomb": {"name": "火焰瓶", "icon": "bomb", "price": 50, "cost": "b", "rng": 12.0, "tgt": "ground", "r": 3.0, "kind": "save", "n": 5, "d": 6, "elem": "fire", "surf": ["fire", 2], "desc": "大爆炸並留下火焰，敵我都會受傷。丟完還能攻擊。"},
+	"oil": {"name": "油罐", "icon": "jug", "price": 25, "cost": "b", "rng": 12.0, "tgt": "ground", "r": 4.0, "kind": "auto", "foes": true, "fx": ["slow", 2], "surf": ["oil", 4], "ai": 1.0, "desc": "潑出油漬，使敵人緩速。碰到火會整片燒起來。"},
+	"haste": {"name": "加速藥水", "icon": "hourglass", "price": 80, "cost": "b", "rng": 10.0, "tgt": "ally", "kind": "auto", "fx": ["haste", 3], "elem": "bolt", "ai": 5.0, "desc": "3 回合內每回合多一個動作，可以丟給遠處的隊友。"},
+	"scroll": {"name": "護盾卷軸", "icon": "scroll", "price": 60, "cost": "b", "tgt": "self", "r": 8.0, "kind": "auto", "allies": true, "temp": 18, "elem": "holy", "ai": 2.0, "desc": "周圍所有隊友獲得 18 點以上的護盾值，等級越高越多。"},
 }
 
 ## tier 越高越晚出現；有 perk 的會改變打法
@@ -446,6 +446,8 @@ static func resolve(u: Unit, raw: Dictionary, id := "") -> Dictionary:
 		s.n = u.atk[0] + s.get("xn", 0)
 		s.d = u.atk[1]
 		s.rng = maxf(s.get("range", 0.0), u.atk[2])
+		if s.has("grow"): # 法術會隨等級多骰，這招改成多揮幾刀
+			s.hits += u.lvl / s.grow
 	elif s.n > 0 and not s.has("raw"):
 		s.n += u.lvl / 2
 	if u.mastery.has(id):
